@@ -42,7 +42,7 @@ export function fallbackCollection(
 export const COLLECTION_LABELS: Record<CollectionKey, string> = {
   mine: "My Projects",
   lessons: "Lessons",
-  nocode: "No-Code 250 (no microcontroller)",
+  nocode: "Non-Microcontroller 250 (No-Code)",
   classic: "Classic projects",
   new: "New projects",
   more: "More projects",

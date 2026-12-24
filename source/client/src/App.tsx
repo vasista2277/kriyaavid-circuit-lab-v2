@@ -5380,30 +5380,30 @@ export function App() {
       projectView === "new" ? PROJECTS100 :
       projectView === "classic" ? PROJECTS30 :
       projectView === "pi" ? PI_PROJECTS : EXAMPLE_CARDS;
-    const list = viewList.filter((pr) =>
-      (projectView === "more"
-        ? bandMatches(pr.band, projectBand)
-        : bandMatches(pr.band, projectBand)) &&
-      searchMatches(`${pr.title} ${pr.band} ${pr.goal} ${pr.parts.join(" ")} ${pr.challenge} ${pr.expected ?? ""}`, q));
+    const list = viewList.filter((pr) => {
+      // Search tags: "non microcontroller" / "without microcontroller"
+      // / "nocode" must find the 250 (their cards say "No
+      // microcontroller", which token search alone missed).
+      const tags = NOCODE250.includes(pr as never)
+        ? "non microcontroller no microcontroller without microcontroller nocode no code battery solar"
+        : "";
+      return bandMatches(pr.band, projectBand) &&
+        searchMatches(`${pr.title} ${pr.band} ${pr.goal} ${pr.parts.join(" ")} ${pr.challenge} ${pr.expected ?? ""} ${tags}`, q);
+    });
     const bandCount = (band: string) => viewList.filter((pr) =>
       bandMatches(pr.band, band)).length;
     const bandChips = projectView === "more"
       ? ["All", "Std 3–5", "Std 6–8", "Std 9–10", "Std 11–12", "Std 6–12"] as const
       : PROJECT_BANDS;
     // One library, honest counts: 71+250+30+100+100+7+10=568.
-    const allChips: Array<{ id: ProjectView; label: string }> = teacherMode ? [
+    // Boss 2026-12-24 "Where is non microcontroller projects": they
+    // were the third chip, labelled No-Code first, while Projects
+    // opens on Lessons — easy to miss. Boss's exact words first and
+    // second in the row so it is on the first line at phone width.
+    const allChips: Array<{ id: ProjectView; label: string }> = [
       { id: "mine", label: `My Projects · ${Object.keys(saved).length}` },
+      { id: "nocode", label: "Non-Microcontroller · 250 (No-Code)" },
       { id: "lessons", label: "Lessons · 71" },
-      { id: "nocode", label: "No-Code · 250 (no microcontroller)" },
-      { id: "new", label: "New Projects · 100" },
-      { id: "more", label: "More Projects · 100" },
-      { id: "classic", label: "Classic Projects · 30" },
-      { id: "examples", label: "Examples · 7" },
-      { id: "pi", label: "Raspberry Pi · 10 (Std 9–12)" },
-    ] : [
-      { id: "mine", label: `My Projects · ${Object.keys(saved).length}` },
-      { id: "lessons", label: "Lessons · 71" },
-      { id: "nocode", label: "No-Code · 250 (no microcontroller)" },
       { id: "new", label: "New Projects · 100" },
       { id: "more", label: "More Projects · 100" },
       { id: "classic", label: "Classic Projects · 30" },
@@ -5443,9 +5443,24 @@ export function App() {
           <p className="mt-1 text-sm text-[var(--dim)]">
             {teacherMode
               ? "250 No-Code Projects (battery/solar, switches, sensors, transistors, relays — no microcontroller, no computer, no code) · 100 More Projects · 100 New Projects · 30 Classic Projects · 71 Lessons · 7 Examples, plus a separate 10-project Raspberry Pi pack = 568 catalogue items (497 project cards here + 71 lessons). Coded cards load pre-wired with ready code; No-Code cards load pre-wired with no code at all."
-              : "Load a build ready-made, run it, or build it step by step with the mentor."}
+              : "Load a build ready-made, run it, or build it step by step with the mentor. The 250 Non-Microcontroller projects (battery/solar, no microcontroller, no computer, no code) are in the Non-Microcontroller · 250 tab above."}
             {" "}Practice safely here first — then build the real circuit with your teacher.
           </p>
+          {projectView !== "nocode" && collectionVisible("nocode") && (
+            <button type="button"
+              aria-label="Open Non-Microcontroller projects — 250 projects with no microcontroller, no computer and no code"
+              className="mt-2 flex min-h-14 w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border-2 border-[var(--gold)] bg-[var(--navy)] px-4 py-3 text-left text-white shadow-sm hover:brightness-110"
+              onClick={() => selectProjectTab("nocode")}>
+              <span className="text-lg font-extrabold">🔋 Non-Microcontroller Projects · 250</span>
+              <span className="text-sm font-semibold text-[#f3ead2]">No microcontroller · No computer · No code — battery/solar + switches, sensors, transistors, relays. Tap to open →</span>
+            </button>
+          )}
+          {projectView === "nocode" && (
+            <div className="mt-2 rounded-2xl border-2 border-[var(--gold)] bg-[var(--navy)] px-4 py-3 text-white" role="status">
+              <p className="text-lg font-extrabold">🔋 Non-Microcontroller Projects · 250</p>
+              <p className="text-sm font-semibold text-[#f3ead2]">You are here: every project below runs with no microcontroller, no computer and no code — battery/solar power, switches, sensors, transistors and relays do the work. Tap Load &amp; Run, then use the switch/button/slider under the bench.</p>
+            </div>
+          )}
           {projectView === "mine" ? (
             <div className="mt-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -5564,7 +5579,7 @@ export function App() {
           ) : (<>
           <label className="mt-2 block text-sm font-bold">
             Search projects
-            <input type="search" aria-label="Search projects" placeholder="Try: blink, servo, plant, parking"
+            <input type="search" aria-label="Search projects" placeholder="Try: non microcontroller, blink, servo, plant"
               className="lab-project-search mt-1 w-full rounded-full border border-neutral-300 bg-white px-3 text-base text-black sm:max-w-md"
               value={projectSearch} onChange={(e) => { setProjectSearch(e.target.value); setCatalogueShown(CATALOGUE_PAGE); }} />
           </label>
@@ -5584,7 +5599,7 @@ export function App() {
           </div>
           <p className="mt-2 text-sm font-semibold" role="status">
             {teacherMode
-              ? `${list.length} of ${viewList.length} ${projectView === "nocode" ? "no-code projects (no microcontroller)" : projectView === "more" ? "more projects (20+20+20+20+20 Pi-mixed)" : projectView === "new" ? "new projects" : projectView === "classic" ? "classic projects" : projectView === "pi" ? "Raspberry Pi projects" : "examples"}`
+              ? `${list.length} of ${viewList.length} ${projectView === "nocode" ? "Non-Microcontroller projects (No-Code)" : projectView === "more" ? "more projects (20+20+20+20+20 Pi-mixed)" : projectView === "new" ? "new projects" : projectView === "classic" ? "classic projects" : projectView === "pi" ? "Raspberry Pi projects" : "examples"}`
               : list.length === 0 ? "No projects match. Clear the search and band to see them all."
               : `${list.length} project${list.length === 1 ? "" : "s"}${q ? " found in all collections" : ""} — tap one to load it, run it, or build it with the mentor.`}
           </p>
@@ -6250,7 +6265,7 @@ export function App() {
             </div>
           </div>
           <button type="button" id="projects-button" className={`${btnSecondary} lab-btn lab-nav lab-projects font-extrabold text-[var(--navy)]`}
-            aria-label="Open Projects" title="Pick a lesson or project" aria-expanded={showProjects}
+            aria-label="Open Projects" title="568 projects — 250 Non-Microcontroller (No-Code), 71 Lessons, 100 New, 100 More, 30 Classic, 7 Examples, 10 Raspberry Pi" aria-expanded={showProjects}
             onClick={() => openProjects()}>
             Projects
           </button>
@@ -7172,7 +7187,8 @@ export function App() {
                  itself is always touchable. */
               <p className="pointer-events-none absolute left-1/2 top-1/2 z-10 w-[min(420px,calc(100%-32px))] -translate-x-1/2 -translate-y-1/2 text-center text-[15px] font-bold leading-relaxed text-[var(--dim)]"
                 role="status">
-                Empty bench. Tap <span className="text-[var(--navy)]">Projects</span> to pick a lesson,
+                Empty bench. Tap <span className="text-[var(--navy)]">Projects</span> to pick a lesson
+                or one of the <span className="text-[var(--navy)]">250 Non-Microcontroller projects</span>,
                 or <span className="text-[var(--navy)]">＋ Parts</span> to add parts.
               </p>
             )}
