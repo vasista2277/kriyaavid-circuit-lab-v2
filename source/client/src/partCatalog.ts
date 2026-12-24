@@ -445,7 +445,10 @@ export const DEFAULT_VARIANTS: Partial<Record<CompType, string>> = {
   // GND/VCC/SDA/SCL); the parallel 16-pin header is the OPEN form
   // and Checks names it when chosen (evidence v3, OPEN resolution).
   lcd: "blue I2C",
-  battery: "9V",
+  // Battery Pack tile default matches its spec ("5V supply") and
+  // supplyVolts() for a label-only pack; 9V is a chosen variant,
+  // never the silent default (2026-12-24 shared fix).
+  battery: "5V",
   relay: "5V coil",
   relay_2channel: "5V coil",
   relay_4channel: "5V coil",
@@ -940,6 +943,11 @@ function capacitorValue(c: Comp): string {
  *  else the palette default the tile places (cosmetics excluded). */
 export function effectiveVariant(c: Comp): string | undefined {
   if (c.type === "capacitor") return capacitorValue(c);
+  // A label-only Battery Pack really delivers supplyVolts() (5V
+  // unless a variant/slider says otherwise) — its effective
+  // variant must say the same volts everywhere, never the old
+  // 9V tile default (2026-12-24: 135/187 battery comps disagreed).
+  if (c.type === "battery" && !c.props.variant) return fmtVolts(supplyVolts(c));
   if (c.type === "solar_panel" && !c.props.variant) {
     const v = supplyVolts(c);
     return v === 5 ? "5V 1W" : v === 12 ? "12V 5W" : "6V 2W";
@@ -958,8 +966,14 @@ export function exactPartName(c: Comp): string {
   if (!meta) return compLabel(c);
   const variant = effectiveVariant(c);
   switch (c.type) {
-    case "resistor":
-      return `Resistor ${c.props.resistance ?? parseResistanceOhms(variant) ?? 220} ohm`;
+    case "resistor": {
+      const ohms = c.props.resistance ?? parseResistanceOhms(variant) ?? 220;
+      // Palette says 10kΩ, boss style says "220 ohm": show both
+      // forms at kΩ values so name, palette and spec agree.
+      return ohms >= 1000
+        ? `Resistor ${formatResistance(ohms)} (${ohms} ohm)`
+        : `Resistor ${ohms} ohm`;
+    }
     case "led":
       return `LED · ${capWord(c.props.color ?? variant ?? "red")} · 5 mm`;
     case "battery":
@@ -1091,7 +1105,7 @@ export function exactPartSpec(c: Comp): string {
   switch (c.type) {
     case "resistor": {
       const ohms = c.props.resistance ?? parseResistanceOhms(variant) ?? 220;
-      return `${ohms} ohm, 1/4W, 5% carbon film — check the colour bands`;
+      return `${ohms >= 1000 ? `${formatResistance(ohms)} (${ohms} ohm)` : `${ohms} ohm`}, 1/4W, 5% carbon film — check the colour bands`;
     }
     case "led":
       return `${capWord(c.props.color ?? variant ?? "red")}, 5mm diffused, 20mA max, long leg anode +`;

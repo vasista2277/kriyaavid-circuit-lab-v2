@@ -11,7 +11,8 @@
 // Std 3–12 · Bengaluru, Karnataka, India · kriyaavid@gmail.com.
 // Low-voltage only, teacher-supervised. Original clean-room code.
 
-import { Builder, compLabel, type Comp, type CompType, type Project } from "./circuit";
+import { Builder, supplyVolts, type Comp, type CompType, type Project } from "./circuit";
+import { exactPartName } from "./partCatalog";
 import type { Project30 } from "./projects30";
 
 export type NoCodeProject = Project30 & { family: string };
@@ -29,10 +30,10 @@ interface Ctx {
 
 const COLORS = ["red", "amber", "green", "blue", "white", "yellow", "orange", "pink", "cyan", "purple"];
 const BANDS = ["Std 3–5", "Std 6–8", "Std 9–10", "Std 11–12"];
-const BATTERIES: Array<{ type: CompType; label: string }> = [
-  { type: "battery", label: "Battery Pack 5V" },
-  { type: "aa_battery_pack", label: "AA Battery Pack 6V" },
-  { type: "lipo_battery_37v", label: "LiPo Battery 3.7V (sim)" },
+const BATTERIES: Array<{ type: CompType; label: string; variant: string }> = [
+  { type: "battery", label: "Battery Pack 5V", variant: "5V" },
+  { type: "aa_battery_pack", label: "AA Battery Pack 6V", variant: "4×AA · 6V" },
+  { type: "lipo_battery_37v", label: "LiPo Battery 3.7V (sim)", variant: "500mAh" },
 ];
 
 function bench(title: string, i: number, source: "battery" | "solar" | "nine" = "battery"): Ctx {
@@ -45,13 +46,45 @@ function bench(title: string, i: number, source: "battery" | "solar" | "nine" = 
     src = b.add("nine_volt_battery", -2.75, -1.15, { label: "9V Battery" });
   } else {
     const bat = BATTERIES[i % BATTERIES.length] ?? BATTERIES[0]!;
-    src = b.add(bat.type, -2.75, -1.15, { label: bat.label });
+    src = b.add(bat.type, -2.75, -1.15, { label: bat.label, variant: bat.variant });
   }
   // 9V regulator project: + goes only to the regulator IN, never the
   // breadboard + rail (that rail must stay a safe low-voltage rail).
   if (source !== "nine") b.wire(src, "+", bb, "+1", "#e63946");
   b.wire(src, "-", bb, "-1", "#111111");
   return { b, bb, src, rail: 2, title, i, color: COLORS[i % COLORS.length] ?? "red", band: BANDS[i % 4] ?? "Std 3–5" };
+}
+/**
+ * Rated-load supply truth (2026-12-24 shared fix, extending Lane 2's
+ * relay/PIR/sensor forcing): the rotating 5V/6V/3.7V supplies may
+ * only feed voltage-tolerant loads (LED + matched resistor, TT/gear
+ * motor 3–6V, pump inside 3–5V, seven-segment/diode/fuse/DIP/
+ * divider sensors, speaker/vibration with no rated-volts variant).
+ * A load whose exact variant names 5V (Buzzer · active 5V, Fan 5V,
+ * Solenoid 5V, Electromagnet 5V, Relay 5V coil, traffic module)
+ * must be fed by the exact Battery Pack 5V — never 6V AA, never
+ * starved 3.7V LiPo. Pump 3–5V must not see 6V; RGB blue channel
+ * starves at 3.7V (6V is resistor-limited, safe); NE555 needs
+ * 4.5V+ (6V is inside its 4.5–16V range). Solar (exact 5V panel)
+ * and the 9V→7805 regulator project are correct by design.
+ */
+const FIVE_VOLT_LOADS = new Set<CompType>([
+  "buzzer", "fan", "solenoid", "electromagnet", "relay", "traffic_light_module",
+]);
+function forceExact5VForRatedLoads(t: Ctx): void {
+  if (!["battery", "aa_battery_pack", "lipo_battery_37v"].includes(t.src.type)) return;
+  const v = supplyVolts(t.src);
+  if (v === 5) return;
+  const types = new Set(t.b.components.map((c) => c.type));
+  const needs5V =
+    [...types].some((type) => FIVE_VOLT_LOADS.has(type)) ||
+    (types.has("water_pump") && v > 5) ||
+    (types.has("rgb_led") && v < 4.5) ||
+    (types.has("timer_ne555") && v < 4.5);
+  if (needs5V) {
+    t.src.type = "battery";
+    t.src.props = { label: "Battery Pack 5V", variant: "5V" };
+  }
 }
 function rp(t: Ctx): string { t.rail = t.rail >= 14 ? 2 : t.rail + 1; return `+${t.rail}`; }
 function rm(t: Ctx): string { t.rail = t.rail >= 14 ? 2 : t.rail + 1; return `-${t.rail}`; }
@@ -178,7 +211,7 @@ const FAMILIES: Family[] = [
     id: "switch-led", name: "Slide Switch + LED", minBand: 0,
     control: "flip the slide switch ON/OFF under the bench",
     expected: (s) => `Run → ${s.out ?? "LED"} OFF with switch OFF. Flip the switch ON → LED lights. OFF again → dark.`,
-    wiring: ["Battery + → breadboard + rail, battery − → − rail.", "Switch A → + rail, switch B → 220Ω resistor → LED anode (+).", "LED cathode (−) → − rail."],
+    wiring: ["Battery + → breadboard + rail, battery − → − rail.", "Switch A → + rail, switch B → the exact LED resistor from Get these parts (220Ω, 330Ω or 470Ω as listed for this project) → LED anode (+).", "LED cathode (−) → − rail."],
     challenge: "Swap the LED colour, then predict: does a bigger resistor make it brighter or dimmer? Test it.",
     scenarios: [
       S("Battery Torch Light", "Build a torch that stays on until you switch it off.", "Torch LED", "Torch Switch"),
@@ -201,7 +234,7 @@ const FAMILIES: Family[] = [
     id: "button-led", name: "Pushbutton + LED", minBand: 0,
     control: "hold the pushbutton under the bench, then release it",
     expected: (s) => `Run → ${s.out ?? "LED"} dark. Hold the button → LED lights only while you hold. Release → dark again.`,
-    wiring: ["Battery + → + rail, battery − → − rail.", "Button A → + rail, button B → 220Ω → LED anode.", "LED cathode → − rail. Momentary: no latch, no code."],
+    wiring: ["Battery + → + rail, battery − → − rail.", "Button A → + rail, button B → the exact LED resistor from Get these parts (220Ω, 330Ω or 470Ω as listed for this project) → LED anode.", "LED cathode → − rail. Momentary: no latch, no code."],
     challenge: "Tap fast, tap slow: make a Morse-code SOS with the button (short-short-short, long-long-long).",
     scenarios: [
       S("Morse Code Key Light", "Send light signals with a telegraph-style key.", "Signal LED", "Morse Key"),
@@ -295,7 +328,7 @@ const FAMILIES: Family[] = [
     id: "and-switches", name: "Two Switches in Series (AND)", minBand: 1,
     control: "flip BOTH switches ON under the bench (one alone does nothing)",
     expected: (s) => `Run → ${s.out ?? "LED"} OFF. One switch ON alone → still OFF. BOTH ON → LED lights. That is AND logic with wires.`,
-    wiring: ["Battery + → switch 1 A, switch 1 B → switch 2 A (series).", "Switch 2 B → 220Ω → LED anode, cathode → − rail.", "Current must pass both switches — AND gate made of switches."],
+    wiring: ["Battery + → switch 1 A, switch 1 B → switch 2 A (series).", "Switch 2 B → the exact LED resistor from Get these parts (220Ω, 330Ω or 470Ω as listed for this project) → LED anode, cathode → − rail.", "Current must pass both switches — AND gate made of switches."],
     challenge: "How many switch combinations are there for 2 switches? In how many does the LED light?",
     scenarios: [
       S("Two-Key Safe Light", "A safe that opens only when two keys turn together.", "Safe LED", "Key Switch"),
@@ -374,7 +407,7 @@ const FAMILIES: Family[] = [
     id: "reed-magnet", name: "Reed Switch + Magnet", minBand: 0,
     control: "flip the reed switch ON under the bench (that is the magnet arriving)",
     expected: (s) => `Run → ${s.out ?? "LED"} OFF (no magnet). Reed switch ON = magnet near → LED lights.`,
-    wiring: ["Battery + → reed switch A, reed B → 220Ω → LED anode.", "LED cathode → − rail.", "A real reed switch closes when a magnet comes near — no code."],
+    wiring: ["Battery + → reed switch A, reed B → the exact LED resistor from Get these parts (220Ω, 330Ω or 470Ω as listed for this project) → LED anode.", "LED cathode → − rail.", "A real reed switch closes when a magnet comes near — no code."],
     challenge: "Where do real reed switches hide? Fridge doors, cycle speedometers, window alarms — find one.",
     scenarios: [
       S("Fridge Door Magnet Light", "Magnet on the fridge door switches the light.", "Fridge LED", "Door Magnet"),
@@ -413,15 +446,18 @@ const FAMILIES: Family[] = [
     ],
     build: (t, s) => {
       const sw = seriesControl(t, "tilt_switch", 2.7, -1.4, s.ctl ?? "Tilt Switch");
-      loadFrom(t, "buzzer", sw, "B", 4.15, -1.3, s.out ?? "Buzzer");
-      ledFrom(t, sw, "B", 4.15, 0.35, "Tilt LED", "red");
+      // Label truth: buzzer + LED both alert; the scenario name
+      // belongs to the part it names (…LED = the LED, …Buzzer = buzzer).
+      const out = s.out ?? "Tilt Buzzer";
+      loadFrom(t, "buzzer", sw, "B", 4.15, -1.3, out.endsWith("LED") ? out.replace(/LED$/, "Buzzer") : out);
+      ledFrom(t, sw, "B", 4.15, 0.35, out.endsWith("LED") ? out : "Tilt LED", "red");
     },
   },
   {
     id: "limit-switch", name: "Limit / Microswitch", minBand: 1,
     control: "flip the limit switch ON under the bench (that is the moving part reaching the end)",
-    expected: (s) => `Run → ${s.out ?? "LED"} shows the moving part has not arrived. Limit switch ON → end reached, output changes.`,
-    wiring: ["Battery + → limit switch A, limit B → output.", "Output − / cathode → − rail.", "Real machines stop motors exactly like this — a switch at the end of travel."],
+    expected: (s) => `Run → ${s.out ?? "LED"} OFF, moving part has not arrived. Limit switch ON → end reached, ${s.out ?? "output"} ON. On microswitch versions the amber Not Yet LED is ON until pressed, then goes OFF.`,
+    wiring: ["Battery + → limit switch A, limit B → output (microswitch: COM → + rail, NO → output, NC → amber Not Yet LED).", "Output − / cathode → − rail.", "Real machines stop motors exactly like this — a switch at the end of travel."],
     challenge: "Where would you place limit switches on a lift? Top, bottom, or both?",
     scenarios: [
       S("Lift Top Limit Light", "Lift reaches the top floor and lights the indicator.", "Top LED", "Top Limit"),
@@ -441,10 +477,11 @@ const FAMILIES: Family[] = [
       if (sw.type === "microswitch") {
         t.b.wires = t.b.wires.filter((w) => !(w.to.comp === sw.id && w.to.pin === "A"));
         t.b.wire(t.bb, rp(t), sw, "COM", "#e63946");
-        if (t.i % 3 === 0) loadFrom(t, "buzzer", sw, "NO", 4.15, -0.5, s.out ?? "Buzzer");
+        // Output type follows the scenario name (…Buzzer / …LED).
+        if ((s.out ?? "").endsWith("Buzzer")) loadFrom(t, "buzzer", sw, "NO", 4.15, -0.5, s.out ?? "Buzzer");
         else ledFrom(t, sw, "NO", 4.15, -0.5, s.out ?? "LED");
         ledFrom(t, sw, "NC", 4.15, 0.85, "Not Yet LED", "amber");
-      } else if (t.i % 3 === 0) {
+      } else if ((s.out ?? "").endsWith("Buzzer")) {
         loadFrom(t, "buzzer", sw, "B", 4.15, -0.5, s.out ?? "Buzzer");
       } else {
         ledFrom(t, sw, "B", 4.15, -0.5, s.out ?? "LED");
@@ -455,7 +492,7 @@ const FAMILIES: Family[] = [
     id: "float-switch", name: "Float Switch + Pump/LED", minBand: 1,
     control: "flip the float switch ON under the bench (that is the water level rising)",
     expected: (s) => `Run → ${s.out ?? "pump"} OFF, tank not full. Float ON (water high) → output ON.`,
-    wiring: ["Battery + → float switch A, float B → pump/LED +.", "Pump − / LED cathode → − rail.", "A floating ball lifts the switch as water rises."],
+    wiring: ["Battery + → float switch A, float B → pump/buzzer/LED + (the output named in Get these parts).", "Pump/buzzer − / LED cathode → − rail.", "A floating ball lifts the switch as water rises."],
     challenge: "Should a full tank start or stop the pump? Wire it the other way with a relay NC contact.",
     scenarios: [
       S("Overhead Tank Full Light", "Tank full? Float switch lights the indicator.", "Full LED", "Tank Float"),
@@ -471,15 +508,21 @@ const FAMILIES: Family[] = [
     ],
     build: (t, s) => {
       const sw = seriesControl(t, "float_switch", 2.7, -1.4, s.ctl ?? "Float Switch");
-      if (t.i % 3 === 1) loadFrom(t, "water_pump", sw, "B", 4.15, -0.5, s.out ?? "Pump");
-      else if (t.i % 3 === 2) loadFrom(t, "buzzer", sw, "B", 4.15, -0.5, s.out ?? "Buzzer");
-      else ledFrom(t, sw, "B", 4.15, -0.5, s.out ?? "LED");
+      // Output type follows the scenario name (…Pump / …Buzzer / …LED).
+      const out = s.out ?? "Full LED";
+      if (out.endsWith("Pump")) {
+        const pump = loadFrom(t, "water_pump", sw, "B", 4.15, -0.5, out);
+        // AA pack scenarios (i%3===1) supply 6V: demand the 6V pump
+        // variant, never the 3–5V form above its named range.
+        if (t.i % 3 === 1) pump.props.variant = "6V";
+      } else if (out.endsWith("Buzzer")) loadFrom(t, "buzzer", sw, "B", 4.15, -0.5, out);
+      else ledFrom(t, sw, "B", 4.15, -0.5, out);
     },
   },
   {
     id: "door-magnetic", name: "Magnetic Door Sensor Alarm", minBand: 0,
     control: "flip the door sensor ON under the bench (that is the door opening)",
-    expected: (s) => `Run → door shut, quiet. Sensor ON (door opens) → ${s.out ?? "buzzer"} alerts.`,
+    expected: (s) => `Run → door shut, quiet. Sensor ON (door opens) → ${s.out ?? "buzzer"} alerts: buzzer sounds and the red Door LED lights together.`,
     wiring: ["Battery + → door sensor A, sensor B → buzzer + / LED.", "Buzzer − / cathode → − rail.", "Real door sensors are a magnet + reed switch pair."],
     challenge: "Hide the sensor so a visitor cannot see it. Where is the best hiding place?",
     scenarios: [
@@ -496,15 +539,18 @@ const FAMILIES: Family[] = [
     ],
     build: (t, s) => {
       const sw = seriesControl(t, "magnetic_door_sensor", 2.7, -1.4, s.ctl ?? "Door Sensor");
-      loadFrom(t, "buzzer", sw, "B", 4.15, -1.3, s.out ?? "Buzzer");
-      ledFrom(t, sw, "B", 4.15, 0.35, "Door LED", "red");
+      // Label truth: buzzer + LED both alert; the scenario name
+      // belongs to the part it names (…LED = the LED, …Buzzer = buzzer).
+      const out = s.out ?? "Door Buzzer";
+      loadFrom(t, "buzzer", sw, "B", 4.15, -1.3, out.endsWith("LED") ? out.replace(/LED$/, "Buzzer") : out);
+      ledFrom(t, sw, "B", 4.15, 0.35, out.endsWith("LED") ? out : "Door LED", "red");
     },
   },
   {
     id: "solar-led", name: "Solar Panel + LED", minBand: 0, source: "solar",
     control: "slide the Solar Panel sunlight slider under the bench (0% = night)",
     expected: (s) => `Run → ${s.out ?? "LED"} glows in sunlight. Slide sunlight to 0% → LED goes dark. No battery, no code.`,
-    wiring: ["Solar + → + rail, solar − → − rail.", "+ rail → 220Ω → LED anode, cathode → − rail.", "Sunlight slider = how much sun hits the panel."],
+    wiring: ["Solar + → + rail, solar − → − rail.", "+ rail → the exact LED resistor from Get these parts (220Ω, 330Ω or 470Ω as listed for this project) → LED anode, cathode → − rail.", "Sunlight slider = how much sun hits the panel."],
     challenge: "At what sunlight % does the LED just start to glow? Note it down.",
     scenarios: [
       S("Solar Garden Light", "Garden light powered only by the sun.", "Garden LED"),
@@ -518,7 +564,12 @@ const FAMILIES: Family[] = [
       S("Solar Temple Lamp", "Temple lamp glowing from sunlight.", "Temple LED"),
       S("Solar Emergency Beacon", "Emergency beacon that needs no battery.", "Beacon LED"),
     ],
-    build: (t, s) => { ledFromRail(t, 4.15, -0.5, s.out ?? "LED"); },
+    build: (t, s) => {
+      // Exact 5V panel (pickable variant) feeds the LED circuit —
+      // never the 6V default against 5V-class parts.
+      t.src.props = { ...t.src.props, label: "Solar Panel 5V 1W", variant: "5V 1W" };
+      ledFromRail(t, 4.15, -0.5, s.out ?? "LED");
+    },
   },
   {
     id: "solar-motor", name: "Solar Panel + Motor/Fan", minBand: 0, source: "solar",
@@ -539,6 +590,9 @@ const FAMILIES: Family[] = [
       S("Solar Robot Wheel", "Robot wheel driven by solar energy.", "Wheel Motor", "Wheel Switch"),
     ],
     build: (t, s) => {
+      // Exact 5V panel: fan is 5V, pump is 3–5V — a 6V panel would
+      // over-feed both. 5V 1W is a pickable palette variant.
+      t.src.props = { ...t.src.props, label: "Solar Panel 5V 1W", variant: "5V 1W" };
       const types: CompType[] = ["dc_motor", "fan", "water_pump", "dc_motor", "dc_gear_motor", "water_pump", "dc_motor", "dc_gear_motor", "dc_motor", "dc_gear_motor"];
       const sw = seriesControl(t, "switch", 2.7, -1.4, s.ctl ?? "Power Switch");
       loadFrom(t, types[t.i] ?? "dc_motor", sw, "B", 4.15, -0.5, s.out ?? "Motor");
@@ -548,7 +602,7 @@ const FAMILIES: Family[] = [
     id: "pot-dimmer", name: "Potentiometer Dimmer", minBand: 1,
     control: "turn the dimmer knob slider under the bench",
     expected: (s) => `Run → turn the knob: ${s.out ?? "LED"} brightness follows the knob, dim to bright.`,
-    wiring: ["Battery + → pot A, pot B → − rail.", "Pot WIPER → 220Ω → LED anode, cathode → − rail.", "The wiper picks a voltage between battery + and −."],
+    wiring: ["Battery + → pot A, pot B → − rail.", "Pot WIPER → the exact LED resistor from Get these parts (220Ω, 330Ω or 470Ω as listed for this project) → LED anode, cathode → − rail.", "The wiper picks a voltage between battery + and −."],
     challenge: "Mark knob positions for 25%, 50%, 75% brightness. Is brightness linear with the knob?",
     scenarios: [
       S("LED Dimmer Lamp", "Dim the lamp for movie time.", "Lamp LED", "Dimmer Knob"),
@@ -638,6 +692,10 @@ const FAMILIES: Family[] = [
       S("Relay Vibration Alert", "Vibration alert switched by relay.", "Vibration Motor", "Alert Button"),
     ],
     build: (t, s) => {
+      // 5V relay coil + 5V loads: exact Battery Pack 5V always —
+      // never the 3.7V LiPo / 6V AA rotation (coil may not pull in
+      // at 3.7V; 6V over-feeds the 5V coil).
+      t.src.type = "battery"; t.src.props = { label: "Battery Pack 5V", variant: "5V" };
       const types: CompType[] = ["led", "dc_motor", "water_pump", "fan", "buzzer", "electromagnet", "solenoid", "led", "dc_gear_motor", "vibration_motor"];
       const btn = seriesControl(t, "pushbutton", 2.7, -1.7, s.ctl ?? "Button");
       relayLoad(t, btn, "B", types[t.i] ?? "led", s.out ?? "Load", "Safe NC LED");
@@ -662,6 +720,9 @@ const FAMILIES: Family[] = [
       S("Automatic Farm Yard Light", "Farm yard light for night safety.", "Farm Lamp"),
     ],
     build: (t, s) => {
+      // LDR module + 5V relay coil are 5V-class: exact 5V pack,
+      // never 3.7V LiPo (coil) or 6V AA (module VCC).
+      t.src.type = "battery"; t.src.props = { label: "Battery Pack 5V", variant: "5V" };
       const ldr = sensorPower(t, "ldr", 2.7, -1.7, "LDR Light Sensor", 800, "% light");
       // DO HIGH in light drives relay: NO = day LED, NC = night lamp.
       const relay = t.b.add("relay", 2.85, 0.55, { label: "Relay Module", variant: "5V coil" });
@@ -692,8 +753,12 @@ const FAMILIES: Family[] = [
       S("Motion Farm Shed Alarm", "Shed motion alarm for the farm.", "Shed Buzzer"),
     ],
     build: (t, s) => {
+      // HC-SR501 spec is 4.5–20V (its exact spec says so): exact
+      // 5V pack, never the 3.7V LiPo rotation.
+      t.src.type = "battery"; t.src.props = { label: "Battery Pack 5V", variant: "5V" };
       const pir = sensorPower(t, "pir_sensor", 2.7, -1.7, "PIR Motion Sensor", 80, "% motion");
-      transistorLoad(t, pir, "OUT", t.i % 3 === 1 ? "buzzer" : "led", s.out ?? "Motion LED");
+      // Label truth: …Buzzer scenarios get a buzzer, …LED an LED.
+      transistorLoad(t, pir, "OUT", (s.out ?? "").endsWith("Buzzer") ? "buzzer" : "led", s.out ?? "Motion LED");
     },
   },
   {
@@ -715,8 +780,12 @@ const FAMILIES: Family[] = [
       S("Shelf Guard IR Alarm", "Hand reaching for the shelf triggers alarm.", "Shelf Buzzer"),
     ],
     build: (t, s) => {
+      // FC-51 module + 5V relay coil are 5V-class: exact 5V pack,
+      // never 3.7V LiPo (coil) or 6V AA (module VCC).
+      t.src.type = "battery"; t.src.props = { label: "Battery Pack 5V", variant: "5V" };
       const ir = sensorPower(t, "ir_sensor", 2.7, -1.7, "IR Near Sensor", 80, "% near");
-      relayAlarm(t, ir, "OUT", t.i % 2 ? "buzzer" : "led", s.out ?? "Alarm", "Clear LED");
+      // Label truth: …Buzzer scenarios get a buzzer, …LED an LED.
+      relayAlarm(t, ir, "OUT", (s.out ?? "").endsWith("Buzzer") ? "buzzer" : "led", s.out ?? "Alarm", "Clear LED");
     },
   },
   {
@@ -742,6 +811,9 @@ const FAMILIES: Family[] = [
       S("Break-Beam Door Alarm", "Break the invisible beam — alarm rings.", "Beam Buzzer"),
     ],
     build: (t, s) => {
+      // Sensor modules + 5V relay coil are 5V-class (A3144 needs
+      // 4.5V+): exact 5V pack, never 3.7V LiPo / 6V AA rotation.
+      t.src.type = "battery"; t.src.props = { label: "Battery Pack 5V", variant: "5V" };
       const kinds: Array<{ type: CompType; label: string; unit: string; pin: string; mode: "relay" | "transistor"; load: CompType }> = [
         { type: "soil_moisture", label: "Soil Moisture FC-28", unit: "% wet", pin: "DO", mode: "relay", load: "led" },
         { type: "rain_sensor", label: "Rain Sensor FC-37", unit: "% wet", pin: "DO", mode: "relay", load: "buzzer" },
@@ -805,7 +877,7 @@ const FAMILIES: Family[] = [
       S("Diode Direction Tester Light", "LED lights only when the diode faces the right way.", "Tester LED", "Test Switch"),
       S("Fuse Protection Light", "Fuse in series protects the LED circuit.", "Protected LED", "Power Switch"),
       S("7805 Regulator LED Supply", "9V battery regulated down to 5V for the LED.", "Regulated LED", "Power Switch"),
-      S("DIP Switch Code Light", "Slide the DIP value — switch 1 lights the LED.", "Code LED"),
+      S("DIP Switch Code Light", "LED starts ON (DIP switch 1 closed). Slide the DIP mask to an even number — switch 1 opens, LED OFF. Odd mask — ON again.", "Code LED"),
       S("Flex Bend Sensor Light", "Bend the flex sensor slider — transistor lights up.", "Bend LED"),
       S("Force Press Sensor Light", "Press harder (slider) — light switches on.", "Press LED"),
       S("Temperature Thermistor Light", "Hotter (slider) — thermistor circuit lights up.", "Heat LED"),
@@ -839,7 +911,10 @@ const FAMILIES: Family[] = [
           break;
         }
         case 3: {
-          const dip = t.b.add("dip_switch", 2.7, -1.2, { label: "DIP Switch (slide value)", value: 0, unit: "code", vmin: 0, vmax: 15 });
+          // Mask 5 (value 341/1023×15) = switches 1+3 closed, so
+          // the LED is ON at Run; even mask opens switch 1 → OFF.
+          // (value 0 = mask 0 left the LED dead at every slider end.)
+          const dip = t.b.add("dip_switch", 2.7, -1.2, { label: "DIP Switch (slide mask)", value: 341, unit: "mask", vmin: 0, vmax: 15 });
           t.b.wire(t.bb, rp(t), dip, "1", "#e63946");
           ledFrom(t, dip, "16", 4.15, -0.5, s.out ?? "LED");
           break;
@@ -918,10 +993,13 @@ export const NOCODE250: NoCodeProject[] = FAMILIES.flatMap((fam, fi) =>
       const t = bench(scen.title, i, fam.id === "special-parts" && i === 2 ? "nine" : fam.source ?? "battery");
       t.band = band;
       fam.build(t, scen);
+      forceExact5VForRatedLoads(t);
       return finish(t, fam.expected(scen), fam.wiring);
     };
     const probe = build();
-    const parts = [...new Set(probe.components.map((c) => compLabel(c)))];
+    // Stored parts = exact take-this-part names (boss exact-variant
+    // first), parity-checked against the bench in lessonsQa.
+    const parts = [...new Set(probe.components.map((c) => exactPartName(c)))];
     return {
       title: scen.title,
       band,

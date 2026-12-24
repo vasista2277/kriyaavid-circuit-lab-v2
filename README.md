@@ -8,4 +8,4 @@ BUILD THE FUTURE · Std 3-12 · Karnataka, India · kriyaavid@gmail.com · Conta
 Open `index.html`, or use GitHub Pages: https://vasista2277.github.io/kriyaavid-circuit-lab-v2/
 In the app: tap **Projects**, then the **Non-Microcontroller · 250 (No-Code)** tab for the 250 no-microcontroller projects.
 
-Honest status: document/simulation validated (Arena PASS 568 / FAIL 0 / WARN 0); physical bench 0/568, device 0/29 — student build HOLD until teacher bench-build.
+Honest status: document/simulation validated (Arena PASS 568 / FAIL 0 / WARN 0; 2026-12-24 Mentor step-by-step recheck 568/568 PASS, 14,004 steps simulated, exactParts 13,507/13,507); physical bench 0/568, device 0/29 — student build HOLD until teacher bench-build.

@@ -7,6 +7,7 @@
 
 import { Builder, LCD_DECLS, LCD_SETUP, OLED_DECLS, OLED_SETUP, compLabel, migrateProjectPins, pinDefs, sensorReadCode, uartReadCode, type Comp, type CompType, type Project } from "./circuit";
 import { CATALOGUE71, type CatalogueLesson } from "./catalogue";
+import { exactPartName } from "./partCatalog";
 
 export interface Lesson71 {
   meta: CatalogueLesson;
@@ -2009,7 +2010,10 @@ export const LESSONS71: Lesson71[] = CATALOGUE71.map((meta) => {
   // exact interaction + threshold), never a generic template and
   // never catalogue parts that are not on the bench.
   const probe = buildLessonProject(meta.no);
-  const benchParts = [...new Set(probe.components.map((c) => compLabel(c)))];
+  // Exact variant first (boss 2026-12-24): goal/reflect name the
+  // exact take-this-part variant (Breadboard · full-size 830pt,
+  // Buzzer · active 5V, Resistor 220 ohm), never a bare generic.
+  const benchParts = [...new Set(probe.components.map((c) => exactPartName(c)))];
   const inputs = probe.components
     .filter((c) => c.props.unit !== undefined || ["pushbutton", "switch", "toggle_switch", "potentiometer", "solar_panel", "ultrasonic_hcsr04"].includes(c.type))
     .map((c) => compLabel(c));
@@ -2021,7 +2025,9 @@ export const LESSONS71: Lesson71[] = CATALOGUE71.map((meta) => {
   const inputList = [...new Set(inputs)].join(", ") || "the bench control";
   const outputList = [...new Set(outputs)].join(", ") || "Serial Monitor";
   return {
-    meta,
+    // Stored/search parts are the exact bench names too — the
+    // static catalogue71 labels stay as source metadata only.
+    meta: { ...meta, parts: benchParts },
     model: sim ? "simulated" : "wired",
     goal: `“${meta.title}”: build it with ${benchParts.slice(0, 5).join(", ")}. ${interaction}`,
     predict: `Before Run: “${meta.title}” starts in its normal state. Predict what ${outputList} will do when you change ${inputList} — and at what point it switches.`,

@@ -383,8 +383,8 @@ export function buildMentorPlan(item: MentorItem): MentorPlan {
     title: "Press ▶ Run",
     body: `Press the big ▶ Run button at the top. It starts in its normal/rest state first — alarm and motor projects do not start triggered. ${item.expected ? `Watch for: ${item.expected}` : solution.explanation?.length ? `Watch for: ${solution.explanation.slice(0, 2).join(" ")}` : "Watch the bench parts and the Serial Monitor."} ${(() => {
       const sliders = solution.components.filter((c) => c.props.unit || c.type === "potentiometer");
-      const switches = solution.components.filter((c) => ["switch", "toggle_switch", "microswitch", "tilt_switch", "reed_switch", "limit_switch", "float_switch"].includes(c.type));
-      const buttons = solution.components.filter((c) => c.type === "pushbutton");
+      const switches = solution.components.filter((c) => ["switch", "toggle_switch", "microswitch", "tilt_switch", "reed_switch", "limit_switch", "float_switch", "magnetic_door_sensor"].includes(c.type));
+      const buttons = solution.components.filter((c) => c.type === "pushbutton" || c.type === "arcade_button");
       const ultras = solution.components.filter((c) => c.type === "ultrasonic_hcsr04");
       const swParts = solution.components.filter((c) => c.type === "joystick" || c.type === "rotary_encoder");
       const names = [
@@ -395,8 +395,10 @@ export function buildMentorPlan(item: MentorItem): MentorPlan {
         ...sliders.map((c) => `slide the ${c.props.label ?? c.type} slider${c.props.unit ? ` (${c.props.unit})` : ""} in the controls bar under the bench`),
       ];
       return names.length
-        ? `Your exact controls for this build: ${names.join("; ")}. A switch OFF, button released, or slider in the normal zone means output OFF/rest — that is correct, not broken. Serial names the exact next action.`
-        : "This build runs by itself — watch the bench and Serial.";
+        ? `Your exact controls for this build: ${names.join("; ")}. A switch OFF, button released, or slider in the normal zone means output OFF/rest — that is correct, not broken.${item.kind === "nocode" ? " There is no code and no Serial in this project — the battery, wires and your hands do all the work." : " Serial names the exact next action."}`
+        : item.kind === "nocode"
+          ? "This build runs by itself once powered — watch the bench output."
+          : "This build runs by itself — watch the bench and Serial.";
     })()}`,
     why: item.kind === "nocode"
       ? "Run powers the battery circuit. Switches, buttons and sliders then change the output live — that is the whole lesson, no code anywhere."
@@ -406,9 +408,11 @@ export function buildMentorPlan(item: MentorItem): MentorPlan {
   add({
     phase: "observe",
     title: "Observe: does it match?",
-    body: `Compare what you see with your prediction.${item.expected ? ` Expected: ${item.expected}` : solution.explanation?.length ? ` Expected: ${solution.explanation.slice(0, 2).join(" ")}` : ""} First check the normal/rest state, then use the exact control named in the Run step and watch the output change. Read the Serial Monitor: live values only while running; STALE means you changed something after Run; UNKNOWN means a sensor is not connected — never a made-up number.`,
+    body: `Compare what you see with your prediction.${item.expected ? ` Expected: ${item.expected}` : solution.explanation?.length ? ` Expected: ${solution.explanation.slice(0, 2).join(" ")}` : ""} First check the normal/rest state, then use the exact control named in the Run step and watch the output change.${item.kind === "nocode" ? " No code, no Serial — the output part itself (LED, buzzer, motor) is your reading." : " Read the Serial Monitor: live values only while running; STALE means you changed something after Run; UNKNOWN means a sensor is not connected — never a made-up number."}`,
     why: "Scientists compare prediction vs observation. A mismatch is information, not failure.",
-    hints: ["Move one slider/button and watch Serial change.", "STALE? Press Run again for fresh readings.", "UNKNOWN? A sensor wire is missing — Check my build names it."],
+    hints: item.kind === "nocode"
+      ? ["Move one switch/button/slider and watch the output change.", "Output OFF at rest is correct — trigger the control named in Run.", "Nothing changes? Check my build names the missing wire."]
+      : ["Move one slider/button and watch Serial change.", "STALE? Press Run again for fresh readings.", "UNKNOWN? A sensor wire is missing — Check my build names it."],
   });
   add({
     phase: "try",
@@ -425,7 +429,15 @@ export function buildMentorPlan(item: MentorItem): MentorPlan {
   add({
     phase: "troubleshoot",
     title: "If it does not work",
-    body: [
+    // No-code projects have no board, code or Serial: troubleshoot
+    // the battery circuit itself (power rail, switch/sensor, load).
+    body: item.kind === "nocode" ? [
+      "• Output does nothing → battery + wire to the breadboard + rail, or battery − to the − rail, is missing or swapped. Power first, ground second, switch/sensor third.",
+      "• LED dark → polarity (+ leg through the exact resistor from Get these parts, − leg to the − rail) or the switch/button/sensor is still in its rest state — trigger the exact control named in the Run step.",
+      "• Buzzer/motor silent → its + wire must reach the switch/sensor output and its − wire the − rail; check the part is the exact variant from Get these parts (for example Buzzer · active 5V on a Battery Pack 5V).",
+      "• Works only sometimes → a wire is on the wrong breadboard rail hole, or the slider (sunlight/sensor/knob) is at its rest end. Move one control at a time and watch.",
+      "• Still stuck → tap “I'm stuck” below: the mentor re-checks your whole build and jumps to the first real problem. Teacher checks the real battery circuit before power — low-voltage only, never mains.",
+    ].join("\n") : [
       "• Part does nothing → its VCC/power or GND wire is missing or swapped. Power first, ground second, signal third.",
       "• LED dark → polarity (+ leg to signal through a 220Ω resistor, − leg to GND) or its wire is on the wrong pin for the ready code.",
       "• Serial UNKNOWN / 0 → sensor signal wire missing or on the wrong pin. Reconnect, then Run again — readings never resume by themselves.",
@@ -437,7 +449,9 @@ export function buildMentorPlan(item: MentorItem): MentorPlan {
           : "• I2C display blank → SDA→A4, SCL→A5 on Uno (swapped SDA/SCL is the classic), plus VCC and GND.",
       "• Still stuck → tap “I'm stuck” below: the mentor re-checks your whole build and jumps to the first real problem.",
     ].join("\n"),
-    why: "Every fault has a cause you can find: power, ground, signal, ready-code pin, in that order.",
+    why: item.kind === "nocode"
+      ? "Every fault has a cause you can find: battery power, ground rail, switch/sensor, load — in that order."
+      : "Every fault has a cause you can find: power, ground, signal, ready-code pin, in that order.",
     hints: ["Check power and ground before anything clever.", "Compare each wire pin with the pin Mentor named for it, one by one.", "Use Check my build — it names the exact part and pin."],
   });
 

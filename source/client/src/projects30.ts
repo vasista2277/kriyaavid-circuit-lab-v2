@@ -5,7 +5,8 @@
 // sensors/modules, no real network, accounts or student data).
 // Std 3–12 · Bengaluru, Karnataka, India · kriyaavid@gmail.com.
 
-import { Builder, LCD_DECLS, LCD_SETUP, OLED_DECLS, OLED_SETUP, compLabel, pinDefs, type Comp, type CompType, type Project } from "./circuit";
+import { Builder, LCD_DECLS, LCD_SETUP, OLED_DECLS, OLED_SETUP, pinDefs, type Comp, type CompType, type Project } from "./circuit";
+import { exactPartName } from "./partCatalog";
 
 export interface Project30 {
   title: string;
@@ -147,6 +148,7 @@ const PROJECTS30_RAW: Project30[] = [
     parts: ["Controller Board", "Breadboard", "LED", "220Ω Resistor"],
     wiring: ["D9 → 220Ω resistor → LED anode (+).", "LED cathode (−) → breadboard − rail → GND."],
     challenge: "Change delay(500) to make a fast blink, then a slow blink. Which is easier to count?",
+    expected: "Run → the yellow star LED blinks ON/OFF every half second and Serial prints Star ON / Star OFF.",
     build: () => {
       const t = bench();
       led(t, "D9", "yellow", 4.15, -1.0, "Star LED");
@@ -167,6 +169,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "LED", "220Ω Resistor", "Pushbutton"],
     wiring: ["Button: D2 → leg A, leg B → GND (INPUT_PULLUP).", "LED: D9 → 220Ω → anode, cathode → GND."],
     challenge: "Make the torch stay ON after one press and OFF after the next (a latch).",
+    expected: "Run → torch LED is OFF at rest; hold the torch button and it lights, release and it goes OFF. Serial names each change.",
     build: () => {
       const t = bench();
       led(t, "D9", "white", 4.15, -1.2, "Torch LED");
@@ -189,6 +192,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Potentiometer", "LED", "220Ω Resistor"],
     wiring: ["Potentiometer VCC → 5V rail, OUT → A0, GND → GND rail.", "LED: D9 (PWM) → 220Ω → anode, cathode → GND."],
     challenge: "Print the brightness percent and make the lamp fully OFF below 10%.",
+    expected: "Run → Serial prints knob and brightness; turn the dimmer knob and the amber lamp dims and brightens smoothly.",
     build: () => {
       const t = bench();
       const pot = t.b.add("potentiometer", 3.0, -1.8, { label: "Dimmer Knob", value: 560 });
@@ -214,6 +218,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Pushbutton", "Buzzer", "LED", "220Ω Resistor"],
     wiring: ["Button D2 → GND when pressed.", "Buzzer + → D8, − → GND. LED on D9 through 220Ω."],
     challenge: "Compose a 4-note tune with tone() frequencies you choose.",
+    expected: "Run → quiet at rest; press the doorbell button for a two-note ring, door LED ON, and Serial names the ring.",
     build: () => {
       const t = bench();
       button(t, "D2", 3.0, -1.8, "Doorbell Button");
@@ -242,6 +247,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Traffic Light Module"],
     wiring: ["Module R → D8, Y → D9, G → D10, GND → GND rail.", "In real life each colour also needs a 220Ω resistor."],
     challenge: "Add a pedestrian phase: all red for 3 seconds every cycle.",
+    expected: "Run → traffic LEDs cycle GREEN → AMBER → RED in order, with Serial naming each phase.",
     build: () => {
       const t = bench();
       const tl = t.b.add("traffic_light_module", 3.6, -0.8, { label: "Traffic Light" });
@@ -268,6 +274,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "RGB LED", "3× 220Ω Resistors"],
     wiring: ["D3 → 220Ω → R, D5 → 220Ω → G, D6 → 220Ω → B (all PWM).", "RGB common GND → GND rail."],
     challenge: "Mix your school colour and write down its R, G, B numbers.",
+    expected: "Run → the RGB LED cycles mixed colours and Serial prints each colour with its R, G, B numbers.",
     build: () => {
       const t = bench();
       const rgb = t.b.add("rgb_led", 4.15, -0.6, { label: "RGB LED" });
@@ -303,6 +310,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "LDR Light Sensor", "LED", "220Ω Resistor", "OLED"],
     wiring: ["LDR VCC → 5V, OUT → A0, GND → GND.", "Lamp LED D9 through 220Ω. OLED SDA → A4, SCL → A5."],
     challenge: "Make the lamp fade in slowly as light falls instead of snapping ON.",
+    expected: "Run → lamp OFF in daylight at rest; slide light down past the dark threshold and the lamp switches ON, OLED + Serial show the light level.",
     build: () => {
       const t = bench();
       sensor(t, "ldr", "Light Sensor", 2.95, -2.0, 700, "% light", 0, 100);
@@ -333,6 +341,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Soil Moisture Sensor", "Water Pump", "LED", "220Ω Resistor"],
     wiring: ["Soil sensor OUT → A0, VCC/GND to rails.", "Pump runs from a separate battery through a MOSFET driver; D9 only sends the signal. LED D8."],
     challenge: "Add a 10-second maximum watering time and a cooldown, like a safe real system.",
+    expected: "Run → pump OFF when soil is moist at rest; slide soil moisture down to dry and the pump + watering LED run, with Serial naming soil %.",
     build: () => {
       const t = bench();
       sensor(t, "soil_moisture", "Soil Moisture", 2.95, -2.0, 620, "% moisture", 0, 100);
@@ -358,6 +367,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Ultrasonic HC-SR04", "Buzzer", "LED", "220Ω Resistor"],
     wiring: ["Ultrasonic VCC/GND to rails, TRIG → D7, ECHO → D6.", "Buzzer + → D8. Warning LED D9 through 220Ω."],
     challenge: "Add three zones: far (silent), near (slow beep), stop (steady tone).",
+    expected: "Run → clear and quiet at a safe distance; slide distance closer and beeps quicken with the stop LED, Serial prints distance in cm.",
     build: () => {
       const t = bench();
       ultrasonic(t, 3.0, -2.0, 90);
@@ -391,6 +401,7 @@ ${ULTRA_READ}
     parts: ["Controller Board", "Breadboard", "PIR Motion Sensor", "LED", "220Ω Resistor"],
     wiring: ["PIR VCC/GND to rails, OUT → D2.", "Room LED D9 through 220Ω."],
     challenge: "Keep the light ON for 5 seconds after the last motion.",
+    expected: "Run → room light OFF with no motion; trigger the PIR motion slider and the light turns ON, Serial names motion/empty.",
     build: () => {
       const t = bench();
       sensor(t, "pir_sensor", "PIR Motion", 2.95, -2.0, 120, "% motion", 0, 100, "D2");
@@ -413,6 +424,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "LM35 Temperature", "Fan", "OLED"],
     wiring: ["LM35 VCC/GND to rails, OUT → A0.", "Fan + → D9 (PWM), − → GND. OLED SDA A4, SCL A5."],
     challenge: "Make fan speed rise with temperature instead of only ON/OFF.",
+    expected: "Run → fan OFF at a cool temperature; slide temperature up past the hot threshold and the fan starts, OLED + Serial show temperature.",
     build: () => {
       const t = bench();
       sensor(t, "lm35", "Temperature", 2.95, -2.0, 512, "°C", 0, 50);
@@ -443,6 +455,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Servo SG90", "Pushbutton"],
     wiring: ["Servo SIG → D9, VCC → 5V rail, GND → GND rail.", "Button D2 → GND when pressed."],
     challenge: "Open the gate only while the button is held, close it on release.",
+    expected: "Run → gate closed at rest; press the gate button and the servo sweeps smoothly open, waits, then closes. Serial prints Gate OPEN / Gate CLOSED.",
     build: () => {
       const t = bench();
       servo(t, "D9", 4.15, -1.2, "Gate Servo");
@@ -472,6 +485,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "LED Stick · 8 RGB Pixels", "Pushbutton"],
     wiring: ["Strip +5V (VCC) → 5V rail, DIN → D6, GND → GND rail.", "Button D2 changes pattern."],
     challenge: "Make a chasing pattern that moves one LED at a time.",
+    expected: "Run → the 8-pixel LED stick cycles party patterns and Serial names the pattern; the pattern button changes it.",
     build: () => {
       const t = bench();
       const strip = t.b.add("neopixel_strip", 3.7, -1.4, { label: "LED Stick · 8 RGB Pixels" });
@@ -496,6 +510,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Temp + Humidity Sensor", "LCD 16x2"],
     wiring: ["DHT22 sensor VCC/GND to rails, DATA → D2.", "LCD VCC/GND to rails, SDA → A4, SCL → A5."],
     challenge: "Add a heat alert LED when temperature passes 35°C.",
+    expected: "Run → LCD and Serial both show live temperature and humidity from the DHT22 sliders; disconnect would read UNKNOWN, never a fake value.",
     build: () => {
       const t = bench();
       const weather = sensor(t, "temp_humidity", "Weather Sensor", 2.95, -2.0, 532, "°C", 0, 50, "D2", "DATA"); weather.props.value2 = 562;
@@ -529,6 +544,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Keypad", "Servo SG90", "Buzzer"],
     wiring: ["Keypad VCC/GND to rails, SCL → D12, SDO → D11 (2-wire serial; slider chooses the key).", "Servo SIG → D9. Buzzer + → D8."],
     challenge: "Lock again after 3 wrong keys and sound an alarm.",
+    expected: "Run → bolt locked at rest; choose the correct key with the slider to unlock the servo bolt and beep, wrong keys stay locked in Serial.",
     build: () => {
       const t = bench();
       sensor(t, "keypad", "Keypad (key slider)", 2.95, -2.0, 0, "key", 0, 9, "D11");
@@ -566,6 +582,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Joystick", "2× Servo SG90"],
     wiring: ["Joystick VCC/GND to rails, X → A0, Y → A1, SW → D2.", "Base servo SIG → D9, arm servo SIG → D10."],
     challenge: "Use the joystick button to open/close a gripper LED.",
+    expected: "Run → move the joystick and the base + arm servos follow; Serial prints joystick X/Y and servo angles.",
     build: () => {
       const t = bench();
       const joy = t.b.add("joystick", 2.95, -1.7, { label: "Joystick", value: 512, value2: 512, unit: "%", vmin: 0, vmax: 100 });
@@ -597,6 +614,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Rotary Encoder", "7-Segment Display"],
     wiring: ["Encoder CLK → D2, DT → D3, SW → D4, VCC/GND to rails.", "7-segment segment a → D9 through 220Ω in real life, COM → GND rail (common cathode; a bare digit has no VCC/SIG pins)."],
     challenge: "Clamp the level between 0 and 9 and beep at the limits.",
+    expected: "Run → turn the encoder knob/slider and the 7-segment level changes with direction, Serial prints the level.",
     build: () => {
       const t = bench();
       const enc = t.b.add("rotary_encoder", 2.95, -1.8, { label: "Encoder Knob", value: 560, unit: "%", vmin: 0, vmax: 100 });
@@ -630,6 +648,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Relay Module", "LED Lamp", "220Ω Resistor", "Pushbutton"],
     wiring: ["Relay SIG → D8, VCC/GND to rails, COM → 5V rail.", "NO → 220Ω → LED anode, cathode → GND. Button D2."],
     challenge: "Add auto-off after 10 seconds, like a staircase timer.",
+    expected: "Run → lamp OFF at rest; press the lamp button and the relay clicks the lamp load ON/OFF, Serial names the relay state.",
     build: () => {
       const t = bench();
       button(t, "D2", 2.9, -2.0, "Lamp Button");
@@ -663,6 +682,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "MQ-2 Gas Sensor (sim)", "Buzzer", "LED", "220Ω Resistor"],
     wiring: ["MQ-2 VCC/GND to rails, AO → A0, DO → D2.", "Buzzer + → D8. Alarm LED D9 through 220Ω."],
     challenge: "Add a ventilation fan that starts before the alarm threshold.",
+    expected: "Run → safe and quiet at a low gas level; slide gas up past the danger threshold for buzzer + alarm LED and a Serial warning.",
     build: () => {
       const t = bench();
       const gas = t.b.add("mq2_gas", 2.95, -2.0, { label: "Gas Sensor (sim)", value: 200, unit: "% gas", vmin: 0, vmax: 100 });
@@ -691,6 +711,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Rain Sensor", "Servo SG90", "Buzzer", "OLED"],
     wiring: ["Rain sensor OUT → A0, VCC/GND to rails.", "Servo SIG → D9, buzzer + → D8, OLED SDA A4 SCL A5."],
     challenge: "Re-open automatically only after 10 dry seconds.",
+    expected: "Run → window open and quiet when dry; slide rain up and the window servo closes with a beep, OLED + Serial name the rain state.",
     build: () => {
       const t = bench();
       sensor(t, "rain_sensor", "Rain Sensor", 2.95, -2.0, 150, "% rain", 0, 100);
@@ -725,6 +746,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "2× TCRT5000 Line Sensor", "Motor Driver", "2× DC Motor"],
     wiring: ["Left line sensor OUT → A0, right OUT → A1, VCC/GND to rails.", "Driver IN1 ← D9 (PWM speed), IN2 ← D4 LOW, IN3 ← D10 (PWM), IN4 ← D8 LOW; motors on OUT1/OUT2 and OUT3/OUT4 — never straight off board pins."],
     challenge: "Add a slow search turn when the line is lost for 2 seconds — but never drive blind.",
+    expected: "Run → both motors steer from the two line sensors and Serial names the direction; line lost on both sensors means STOP.",
     build: () => {
       const t = bench();
       sensor(t, "tcrt5000_line", "Left Line Sensor", 2.7, -2.1, 820, "% line", 0, 100, "A0");
@@ -761,6 +783,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Water Level Sensor", "Water Pump", "LED", "220Ω Resistor"],
     wiring: ["Level sensor OUT → A0, VCC/GND to rails.", "Pump + → D9, − → GND. Full LED D8 through 220Ω."],
     challenge: "Add low/high hysteresis so the pump does not chatter at one level.",
+    expected: "Run → pump fills only when tank level is low and stops before overflow; tank-full LED and Serial name the level state.",
     build: () => {
       const t = bench();
       sensor(t, "water_level", "Tank Level", 2.95, -2.0, 600, "% full", 0, 100);
@@ -787,6 +810,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Solar Panel", "LED", "220Ω Resistor", "OLED"],
     wiring: ["Solar + → 10k/10k divider → A0 (panel voltage halved, safe to measure), − → GND rail (common ground).", "Charge LED D9 through 220Ω. OLED SDA A4 SCL A5."],
     challenge: "Estimate charging current and print watt-hours over time.",
+    expected: "Run → OLED + Serial show solar panel volts; in sunshine the charging LED lights, in shade it goes OFF.",
     build: () => {
       const t = bench();
       const solar = t.b.add("solar_panel", 3.0, -1.9, { label: "Solar Panel", value: 650, unit: "% sun", vmin: 0, vmax: 100 });
@@ -824,6 +848,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "MQ-135 Air Quality (sim)", "OLED", "LED", "220Ω Resistor"],
     wiring: ["MQ-135 VCC/GND to rails, AO → A0, DO → D2.", "OLED SDA A4 SCL A5. Warning LED D9."],
     challenge: "Log a 10-reading average so one spike does not trigger the warning.",
+    expected: "Run → OLED + Serial grade the air quality; slide air quality worse and the ventilate LED warns when ventilation is needed.",
     build: () => {
       const t = bench();
       const air = t.b.add("mq135_air", 2.95, -2.0, { label: "Air Quality (sim)", value: 300, unit: "% pollution", vmin: 0, vmax: 100 });
@@ -857,6 +882,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Pulse Heart Sensor", "LED", "220Ω Resistor", "Buzzer"],
     wiring: ["Pulse sensor VCC/GND to rails, SIG → A0.", "Heart LED D9 through 220Ω, buzzer + → D8."],
     challenge: "Count beats for 15 seconds and multiply by 4 for BPM.",
+    expected: "Run → heart LED blinks and buzzer beeps with each simulated heartbeat; Serial prints beats and estimated BPM.",
     build: () => {
       const t = bench();
       sensor(t, "pulse_sensor", "Pulse Sensor", 2.95, -2.0, 650, "% pulse", 0, 100, "A0", "SIG");
@@ -868,7 +894,7 @@ void loop() {
   int pulse = map(analogRead(A0), 0, 1023, 0, 100);
   if (pulse > 50) {
     digitalWrite(9, HIGH); tone(8, 1200);
-    Serial.print("Beat! strength "); Serial.print(pulse); Serial.println("%");
+    Serial.print("Beat! strength "); Serial.print(pulse); Serial.println("% - about 75 BPM (simulated)");
     delay(180);
     digitalWrite(9, LOW); noTone(8);
     delay(620);
@@ -888,6 +914,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Ultrasonic HC-SR04", "Servo SG90", "OLED", "LED", "220Ω Resistor"],
     wiring: ["Ultrasonic TRIG D7 ECHO D6 VCC/GND rails.", "Gate servo SIG D9, OLED SDA A4 SCL A5, alert LED D8."],
     challenge: "Count cars in/out and show free slots on the OLED.",
+    expected: "Run → gate stays closed with no car near; slide distance closer and the gate servo opens with distance on OLED, UNKNOWN fails safe (gate held, alert shown).",
     build: () => {
       const t = bench();
       ultrasonic(t, 2.9, -2.05, 90);
@@ -936,6 +963,7 @@ ${ULTRA_READ}
     parts: ["Controller Board", "Breadboard", "BMP280 Pressure (I2C)", "Temp + Humidity Sensor", "OLED"],
     wiring: ["BMP280 + OLED share I2C: SDA → A4, SCL → A5, VCC/GND rails.", "DHT22 DATA → D4 (digital protocol, temp + humidity from one part)."],
     challenge: "Predict rain from falling pressure over 10 readings.",
+    expected: "Run → OLED + Serial show BMP280 pressure with temperature on the same I2C bus; slide the sensors and both readings update live.",
     build: () => {
       const t = bench();
       const bmp = t.b.add("bmp280", 2.8, -2.05, { label: "BMP280 Pressure", value: 640, unit: "hPa", vmin: 900, vmax: 1100 });
@@ -979,6 +1007,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "Bluetooth Module (virtual)", "Motor Driver", "2× DC Motor"],
     wiring: ["Bluetooth VCC/GND rails, TX → D12, RX ← D13 (UART crossed, virtual link; D10 drives a motor).", "Driver IN1 ← D9 (PWM speed), IN2 ← D4 LOW, IN3 ← D10 (PWM), IN4 ← D8 LOW; motors on OUT1/OUT2 and OUT3/OUT4."],
     challenge: "Add command letters F/B/L/R/S sent through Serial input.",
+    expected: "Run → move the virtual Bluetooth command slider and both robot motors drive/turn/stop; Serial names each command (simulated, no real Bluetooth).",
     build: () => {
       const t = bench();
       const bt = t.b.add("bluetooth_module", 2.85, -2.05, { label: "Bluetooth (virtual)", value: 120, unit: "% command", vmin: 0, vmax: 100 });
@@ -1020,6 +1049,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "RFID RC522 (sim)", "LED", "220Ω Resistor", "Buzzer"],
     wiring: ["RFID 3V3 → 3.3V (never 5V), GND → GND, SDA → D10, RST → D9, IRQ → D2.", "MISO → D12, MOSI → D11, SCK → D13. LED D8, buzzer D7."],
     challenge: "Keep a count of present students and reject unknown cards.",
+    expected: "Run → slide a simulated RFID card in and the present LED + beep log attendance to Serial; no card means no entry (simulated, no real cards).",
     build: () => {
       const t = bench();
       const rfid = t.b.add("rfid_rc522", 3.0, -1.75, { label: "RFID Reader (sim)", value: 120, unit: "% card", vmin: 0, vmax: 100 });
@@ -1057,6 +1087,7 @@ void loop() {
     parts: ["Controller Board", "Breadboard", "PIR Motion Sensor", "DHT11", "Relay Module", "OLED", "LED", "220Ω Resistor"],
     wiring: ["PIR OUT → D2, DHT11 DATA → D4 (digital protocol), VCC/GND rails.", "Relay SIG → D8, COM → 5V, NO → LED lamp. OLED SDA A4 SCL A5."],
     challenge: "Add a night mode: motion lights only when it is also dark.",
+    expected: "Run → OLED + Serial show motion and temperature; motion switches the relay home lamp ON, empty room leaves it OFF.",
     build: () => {
       const t = bench();
       sensor(t, "pir_sensor", "PIR Motion", 2.65, -2.15, 120, "% motion", 0, 100, "D2");
@@ -1098,13 +1129,16 @@ void loop() {
 ];
 
 /** Catalogue parts = bench parts (2026-12-23 fix-all): card part
- *  lists are regenerated from the ACTUAL bench build labels, so a
- *  card can never promise a part that is not on the bench (or hide
- *  the MOSFET driver / load battery that is). */
+ *  lists are regenerated from the ACTUAL bench build, so a card
+ *  can never promise a part that is not on the bench (or hide the
+ *  MOSFET driver / load battery that is). Stored names are the
+ *  EXACT take-this-part names (2026-12-24 shared fix: no bare
+ *  "Breadboard"/"Buzzer" in stored/search text either); lessonsQa
+ *  parity compares against the same exact set. */
 export function withBenchParts<T extends Project30>(list: T[]): T[] {
   return list.map((p) => ({
     ...p,
-    parts: [...new Set(p.build().components.map((c) => compLabel(c)))],
+    parts: [...new Set(p.build().components.map((c) => exactPartName(c)))],
   }));
 }
 

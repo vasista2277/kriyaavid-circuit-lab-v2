@@ -75,7 +75,7 @@ const PI_PROJECTS_RAW: PiProject[] = [
     band: "Std 9–10",
     goal: "First Linux steps: boot log, gpiozero LED on GPIO17, button on GPIO27.",
     parts: ["Raspberry Pi 4 Model B", "Breadboard", "LED", "220Ω Resistor", "Pushbutton"],
-    wiring: ["LED: GPIO17 → 220Ω → anode, cathode → GND rail.", "Button: GPIO27 → leg A, leg B → GND (internal pull-up in gpiozero model)."],
+    wiring: ["LED · Green · 5 mm: GPIO17 → Resistor 220 ohm 1/4W 5% → anode, cathode → GND rail.", "Pushbutton · contacts ≥1A/50VDC: GPIO27 → leg A, leg B → GND (internal pull-up in gpiozero model)."],
     challenge: "Blink faster while the button is held.",
     expected: "Run → simulated boot log, LED blinks, terminal prints button presses when you tap.",
     build: () => {
@@ -107,7 +107,7 @@ while True:
     band: "Std 9–10",
     goal: "PWM duty cycle dims an LED while a servo sweeps on GPIO18.",
     parts: ["Raspberry Pi 5", "Breadboard", "LED", "220Ω Resistor", "Servo SG90"],
-    wiring: ["LED: GPIO17 → 220Ω → anode, cathode → GND.", "Servo SIG → GPIO18, VCC → 5V rail, GND → GND (small SG90 model; real servos prefer separate supply)."],
+    wiring: ["LED · Amber · 5 mm: GPIO17 → Resistor 220 ohm 1/4W 5% → anode, cathode → GND.", "Servo SG90 · plastic gear SIG → GPIO18, VCC → 5V rail, GND → GND (small SG90 model; real servos prefer separate supply)."],
     challenge: "Sweep only -45° to +45° for a camera pan.",
     expected: "Run → brightness and servo angle sweep together; duty % prints each step.",
     build: () => {
@@ -138,7 +138,7 @@ while True:
     band: "Std 9–10",
     goal: "Simulated BME280 on I2C (GPIO2/GPIO3) logged as CSV with summary stats.",
     parts: ["Raspberry Pi 4 Model B", "Breadboard", "BME280", "LED", "220Ω Resistor"],
-    wiring: ["BME280 VCC → Pi 3.3V (never 5V), GND rail, SDA → GPIO2, SCL → GPIO3.", "Status LED GPIO17 through 220Ω."],
+    wiring: ["BME280 VCC → Pi 3.3V (never 5V), GND rail, SDA → GPIO2, SCL → GPIO3.", "Status LED · Blue · 5 mm on GPIO17 through Resistor 220 ohm 1/4W 5%."],
     challenge: "Log only when temperature changes by 1°C.",
     expected: "Run → weather.csv lines print with temperature/humidity/pressure and running average.",
     build: () => {
@@ -170,7 +170,7 @@ while True:
     band: "Std 10–11",
     goal: "PIR motion on GPIO17 triggers a simulated camera snapshot with timestamp log.",
     parts: ["Raspberry Pi 5", "Breadboard", "Camera Module (sim)", "PIR Motion Sensor", "LED", "220Ω Resistor"],
-    wiring: ["Camera VCC/GND rails, SDA → GPIO2, SCL → GPIO3 (simulated CSI).", "PIR VCC/GND rails, OUT → GPIO17. Snapshot LED GPIO27 through 220Ω."],
+    wiring: ["Camera VCC/GND rails, SDA → GPIO2, SCL → GPIO3 (simulated CSI).", "PIR Motion HC-SR501 VCC/GND rails, OUT → GPIO17. Snapshot LED · Red · 5 mm on GPIO27 through Resistor 220 ohm 1/4W 5%."],
     challenge: "Ignore motion shorter than 2 seconds (debounce).",
     expected: "Run → motion events save timestamped simulated snapshots; log lists each event.",
     build: () => {
@@ -213,7 +213,7 @@ while True:
     band: "Std 10–11",
     goal: "Centroid maths on a simulated camera scene: track the coloured blob x/y.",
     parts: ["Raspberry Pi 4 Model B", "Breadboard", "Camera Module (sim)", "LED", "220Ω Resistor"],
-    wiring: ["Camera VCC/GND rails, SDA → GPIO2, SCL → GPIO3 (simulated CSI).", "Centre LED GPIO17 through 220Ω."],
+    wiring: ["Camera VCC/GND rails, SDA → GPIO2, SCL → GPIO3 (simulated CSI).", "Centre LED · Green · 5 mm on GPIO17 through Resistor 220 ohm 1/4W 5%."],
     challenge: "Steer a servo to follow blob_x.",
     expected: "Run → centroid (x,y) prints per frame; LED lights near frame centre.",
     build: () => {
@@ -249,7 +249,7 @@ while True:
     band: "Std 10–11",
     goal: "Soil moisture through MCP3008 ADC (Pi has no analog pins) plus simulated photo log.",
     parts: ["Raspberry Pi 5", "Breadboard", "Soil Moisture Sensor", "MCP3008 ADC", "Camera Module (sim)", "LED", "220Ω Resistor"],
-    wiring: ["Soil VCC/GND rails, AO → MCP3008 CH0 (analog channel 0).", "MCP3008 CLK→GPIO11, DOUT→GPIO9, DIN→GPIO10, CS→GPIO8, VCC/GND rails.", "Camera SDA→GPIO2, SCL→GPIO3. Alert LED GPIO17 through 220Ω."],
+    wiring: ["Soil VCC/GND rails, AO → MCP3008 CH0 (analog channel 0).", "MCP3008 CLK→GPIO11, DOUT→GPIO9, DIN→GPIO10, CS→GPIO8, VCC/GND rails.", "Camera SDA→GPIO2, SCL→GPIO3. Alert LED · Amber · 5 mm on GPIO17 through Resistor 220 ohm 1/4W 5%."],
     challenge: "Water only after two dry readings in a row.",
     expected: "Run → moisture % prints; dry soil raises alert + simulated snapshot.",
     build: () => {
@@ -296,7 +296,7 @@ while True:
     band: "Std 9–10",
     goal: "HC-SR04 on GPIO23/24 with a resistor divider so 5V ECHO never hits the Pi.",
     parts: ["Raspberry Pi 4 Model B", "Breadboard", "Ultrasonic HC-SR04", "2× Resistor (divider)", "Buzzer", "LED", "220Ω Resistor"],
-    wiring: ["HC-SR04 VCC → 5V rail, GND → GND, TRIG → GPIO23.", "ECHO → 1kΩ → GPIO24, and GPIO24 → 2kΩ → GND (divider: 5V echo becomes ≈3.3V).", "Buzzer + → GPIO18, − → GND. Warning LED GPIO17 through 220Ω."],
+    wiring: ["HC-SR04 VCC → 5V rail, GND → GND, TRIG → GPIO23.", "ECHO → Resistor 1000 ohm 1/4W 5% → GPIO24, and GPIO24 → Resistor 2000 ohm 1/4W 5% → GND (divider: 5V echo becomes ≈3.3V).", "Buzzer · active 5V + → GPIO18, − → GND. Warning LED · Red · 5 mm on GPIO17 through Resistor 220 ohm 1/4W 5%."],
     challenge: "Remove the divider in Checks and see the 5V→GPIO hard warning.",
     expected: "Run → distance prints in cm; buzzer/LED warn when close; no echo = UNKNOWN.",
     build: () => {
@@ -352,7 +352,7 @@ while True:
     band: "Std 10–11",
     goal: "Simulated RC522 attendance with duplicate-scan guard and CSV-style log.",
     parts: ["Raspberry Pi 5", "Breadboard", "RFID RC522 (sim)", "LED", "220Ω Resistor", "Buzzer"],
-    wiring: ["RFID 3V3 → 3.3V (never 5V), GND → GND, SDA → GPIO8, SCK → GPIO11, MOSI → GPIO10, MISO → GPIO9, RST → GPIO25, IRQ → GPIO24.", "Accepted LED GPIO17 through 220Ω. Buzzer GPIO18."],
+    wiring: ["RFID 3V3 → 3.3V (never 5V), GND → GND, SDA → GPIO8, SCK → GPIO11, MOSI → GPIO10, MISO → GPIO9, RST → GPIO25, IRQ → GPIO24.", "Accepted LED · Green · 5 mm on GPIO17 through Resistor 220 ohm 1/4W 5%. Buzzer · active 5V on GPIO18."],
     challenge: "Reject a second scan of the same card within the session.",
     expected: "Run → simulated card scans append to the register; duplicates are rejected with a message.",
     build: () => {
@@ -412,7 +412,7 @@ while True:
     band: "Std 11–12",
     goal: "Simulated CT-clamp feed via MCP3008 aggregated into an energy dashboard log.",
     parts: ["Raspberry Pi 4 Model B", "Breadboard", "Potentiometer (CT feed sim)", "MCP3008 ADC", "LED", "220Ω Resistor"],
-    wiring: ["CT feed knob ends to rails, WIPER → MCP3008 CH0 (analog channel 0).", "MCP3008 CLK→GPIO11, DOUT→GPIO9, DIN→GPIO10, CS→GPIO8.", "Peak LED GPIO17 through 220Ω."],
+    wiring: ["CT feed knob ends to rails, WIPER → MCP3008 CH0 (analog channel 0).", "MCP3008 CLK→GPIO11, DOUT→GPIO9, DIN→GPIO10, CS→GPIO8.", "Peak LED · Amber · 5 mm on GPIO17 through Resistor 220 ohm 1/4W 5%."],
     challenge: "Add a daily budget and warn at 80%.",
     expected: "Run → watts and cumulative kWh print; peak-load warning above threshold.",
     build: () => {
@@ -449,7 +449,7 @@ while True:
     band: "Std 11–12",
     goal: "Feature thresholds (energy/ZCR) classify simulated sound clips with honest accuracy.",
     parts: ["Raspberry Pi 5", "Breadboard", "Sound Sensor", "MCP3008 ADC", "3× LED", "3× 220Ω Resistors"],
-    wiring: ["Sound sensor VCC/GND rails, OUT → MCP3008 CH0 (analog channel 0).", "MCP3008 CLK→GPIO11, DOUT→GPIO9, DIN→GPIO10, CS→GPIO8.", "Class LEDs GPIO17/GPIO27/GPIO22 through 220Ω each."],
+    wiring: ["Sound sensor VCC/GND rails, OUT → MCP3008 CH0 (analog channel 0).", "MCP3008 CLK→GPIO11, DOUT→GPIO9, DIN→GPIO10, CS→GPIO8.", "Class LEDs · Green/Blue/Amber · 5 mm on GPIO17/GPIO27/GPIO22 through Resistor 220 ohm 1/4W 5% each."],
     challenge: "Tune thresholds and watch UNSURE rate change.",
     expected: "Run → energy/ZCR features, class or UNSURE, running accuracy prints. Concept model, not trained ML.",
     build: () => {

@@ -284,12 +284,24 @@ function wiringOf(s: Spec): string[] {
   if (s.wiringList) return s.wiringList;
   const p = s.partLabel ?? "Sensor";
   switch (s.kind) {
-    case "analogAlert": case "analogDisplay": case "analogServo": case "analogPwm": case "relay":
-      return [`${p} VCC → 5V rail, GND → GND rail, ${s.signal ?? "OUT"} → A0.`,
+    case "analogAlert": case "analogDisplay": case "analogServo": case "analogPwm": case "relay": {
+      // Protocol truth (mirrors sensor()): I2C parts on A4/A5, DHT DATA
+      // on D4, TTP229 keypad SCL/SDO — never a blanket "OUT → A0".
+      const pins = s.part ? pinDefs(s.part) : [];
+      const sensorLine = s.part === "temp_humidity" || s.part === "dht11"
+        ? `${p} VCC → 5V rail, GND → GND rail, DATA → D4 (one-wire digital).`
+        : s.part === "keypad"
+          ? `${p} VCC → 5V rail, GND → GND rail, SCL ← D12, SDO → D11.`
+          : pins.includes("SDA") && pins.includes("SCL")
+            ? `${p} VCC → 5V rail, GND → GND rail, SDA → A4, SCL → A5 (I2C)${pins.includes("INT") || pins.includes("IRQ") ? ", INT/IRQ → D12" : ""}.`
+            : `${p} VCC → 5V rail, GND → GND rail, ${s.signal ?? "OUT"} → A0.`;
+      return [sensorLine,
         s.kind === "relay" ? "Relay SIG → D8, COM → 5V, NO → 220Ω → LED lamp → GND."
           : s.kind === "analogServo" ? "Servo SIG → D9, VCC/GND rails. Alert LED D8 through 220Ω."
           : s.kind === "analogDisplay" ? "OLED SDA → A4, SCL → A5. Alert LED D9 through 220Ω."
-          : "Output LED/fan on D9 (LED always through 220Ω), cathode/− → GND."];
+          : s.mode === "fan" ? "D9 → MOSFET Driver SIG only; fan +/− on driver OUT+/OUT− from the separate battery pack (pin never feeds the fan)."
+          : "Output LED on D9 through 220Ω, cathode → GND rail."];
+    }
     case "digitalAlert":
       return [s.part === "sound_sensor"
         ? `${p} VCC → 5V, GND → GND, OUT → A2 (analog audio envelope).`
@@ -311,7 +323,9 @@ function wiringOf(s: Spec): string[] {
       return ["RFID 3V3 → 3.3V (never 5V), GND → GND, SDA → D10, RST → D9, IRQ → D2.",
         "MISO → D12, MOSI → D11, SCK → D13. LED D8 through 220Ω, buzzer D7."];
     case "motor":
-      return [`${p} OUT → A0 (or D2/D3 for line sensors), VCC/GND rails.`,
+      return [s.mode === "line"
+          ? "Left line sensor OUT → D2, right line sensor DO → D3 (digital), VCC/GND rails."
+          : `${p} OUT → A0, VCC/GND rails.`,
         "Driver IN1 ← D9 PWM, IN2 ← D4 LOW, IN3 ← D10 PWM, IN4 ← D8 LOW; motor supply from the separate battery pack, motors on OUT1/OUT2 + OUT3/OUT4 (never direct from a pin or board rail)."];
     case "rgb":
       return ["D3 → 220Ω → R, D5 → 220Ω → G, D6 → 220Ω → B (PWM). RGB GND → GND rail.",
@@ -1535,12 +1549,17 @@ Servo gate;
 void setup() { gate.attach(9); pinMode(4, OUTPUT); pinMode(5, OUTPUT); pinMode(6, OUTPUT); pinMode(7, OUTPUT); pinMode(8, INPUT); pinMode(12, OUTPUT); Serial.begin(9600); Serial.println("${s.title} - TCS3200 OUT is a frequency on D8, slide colour value"); }
 void loop() {
   long period = pulseIn(8, HIGH, 30000);
-  int colour = period > 0 ? map(constrain(period, 20, 200), 200, 20, 0, 100) : -1;
+  static int lastColour = -99;
+  if (period == 0) {
+    gate.write(90); digitalWrite(12, LOW);
+    if (lastColour != -1) { lastColour = -1; Serial.println("COLOUR=UNKNOWN - check TCS3200 OUT/power, gate held centre"); }
+    delay(600); return;
+  }
+  int colour = map(constrain(period, 20, 200), 200, 20, 0, 100);
   int bin = colour < 33 ? 0 : colour < 68 ? 1 : 2;
   int angle = bin == 0 ? 30 : bin == 1 ? 90 : 150;
   gate.write(angle);
-  digitalWrite(12, colour >= 0 ? HIGH : LOW);
-  static int lastColour = -99;
+  digitalWrite(12, HIGH);
   if (colour != lastColour) {
     lastColour = colour;
     Serial.print("COLOUR="); Serial.print(colour); Serial.print(" BIN=");
@@ -2162,7 +2181,7 @@ const SPECS: Spec[] = [
     goal: "Decode dot/dash timing into letters, one tap at a time.", challenge: "Recognise S (···) and O (–––) in code." }),
   S({ title: "Smart Locker PIN Gate", band: "Std 6–8", kind: "custom", custom: customPinLockout,
     partsList: ["Controller Board", "Breadboard", "Keypad", "Servo SG90", "Buzzer", "Red LED", "220Ω Resistor"],
-    wiringList: ["Keypad VCC/GND rails, OUT → A0 (key slider).", "Servo SIG → D9, buzzer + → D8, lockout LED D10 through 220Ω."],
+    wiringList: ["Keypad VCC/GND rails, SCL ← D12, SDO → D11 (TTP229 2-wire serial; key slider).", "Servo SIG → D9, buzzer + → D8, lockout LED D10 through 220Ω."],
     goal: "Correct key opens the locker servo; wrong keys buzz.", challenge: "Change the PIN to a two-key sequence." }),
   S({ title: "Fridge-Door Left-Open Alert", band: "Std 6–8", kind: "analogAlert", part: "hall_sensor", partLabel: "Door Magnet Sensor", value: 830, unit: "% open", lo: 0, hi: 100, threshold: 55, readName: "Door", onMsg: "FRIDGE OPEN - close it!", offMsg: "fridge shut", withBuzzer: true, ledColor: "amber",
     goal: "Save food and electricity: alert when the fridge stays open.", challenge: "Only alert after 30 seconds open." }),
@@ -2178,7 +2197,7 @@ const SPECS: Spec[] = [
     goal: "Bring your hand closer: fan speed follows the gesture.", challenge: "Add a wave-off gesture that stops the fan." }),
   S({ title: "Colour Gate: Sense & Swing", band: "Std 6–8", kind: "custom", custom: customColourSorter, value: 760,
     partsList: ["Controller Board", "Breadboard", "TCS3200 Colour Sensor", "Servo SG90", "Green LED", "220Ω Resistor"],
-    wiringList: ["TCS3200 VCC/GND rails, S0→D4 S1→D5 S2→D6 S3→D7, OUT → A0.", "Sorter servo SIG → D9. Sorted LED D8 through 220Ω."],
+    wiringList: ["TCS3200 VCC/GND rails, S0→D4 S1→D5 S2→D6 S3→D7, OUT → D8 (frequency, pulseIn).", "Sorter servo SIG → D9. Sorted LED D12 through 220Ω."],
     goal: "Sort coloured blocks into three bins with a servo gate.", challenge: "Count how many blocks land in each bin." }),
   S({ title: "Shake-Table Earthquake Detector", band: "Std 6–8", kind: "analogAlert", part: "vibration_sensor_sw420", partLabel: "Shake Sensor", signal: "DO", value: 850, unit: "% shake", lo: 0, hi: 100, threshold: 60, readName: "Shake", onMsg: "SHAKING - drop, cover, hold!", offMsg: "ground still", withBuzzer: true,
     goal: "A classroom shake-table alarm for earthquake drills.", challenge: "Grade light vs strong shaking with two bands." }),
@@ -2198,11 +2217,11 @@ const SPECS: Spec[] = [
   // ---- Std 9–10 (20)
   S({ title: "Hysteresis Climate Fan", band: "Std 9–10", kind: "custom", custom: customHysteresisFan,
     partsList: ["Controller Board", "Breadboard", "TMP36 Temperature", "Fan", "Blue LED", "220Ω Resistor"],
-    wiringList: ["TMP36 VCC/GND rails, OUT → A0.", "Fan + → D9, − → GND. Fan LED D8 through 220Ω."],
+    wiringList: ["TMP36 VCC/GND rails, OUT → A0.", "D9 → MOSFET Driver SIG only; fan +/− on driver OUT+/OUT− from the separate battery pack. Fan LED D8 through 220Ω."],
     goal: "Fan on above 32°C, off below 28°C — no chattering.", challenge: "Tighten the band to 2°C and watch switching rate." }),
   S({ title: "Heat-Index & Dew-Point Comfort Meter", band: "Std 9–10", kind: "custom", custom: customHeatIndex,
     partsList: ["Controller Board", "Breadboard", "DHT11", "Potentiometer", "OLED", "Amber LED", "220Ω Resistor"],
-    wiringList: ["DHT11 VCC/GND rails, DATA → A0. Humidity knob OUT → A1.", "OLED SDA → A4, SCL → A5. Comfort LED D9 through 220Ω."],
+    wiringList: ["DHT11 VCC/GND rails, DATA → D4 (one-wire digital; humidity is the second channel).", "OLED SDA → A4, SCL → A5. Comfort LED D9 through 220Ω."],
     goal: "Compute feels-like temperature and dew point live.", challenge: "Add a heat-caution band for sports period." }),
   S({ title: "Barometric Pressure Trend & Storm Warning", band: "Std 9–10", kind: "i2c", part: "bmp280", partLabel: "BMP280 Pressure", value: 300, unit: "hPa", lo: 950, hi: 1050, threshold: 990, above: false, readName: "Pressure", onMsg: "STORM WARNING - low pressure", offMsg: "pressure steady", ledColor: "amber",
     goal: "Falling pressure warns of storms before rain arrives.", challenge: "Track pressure change per sample (trend)." }),
@@ -2218,11 +2237,11 @@ const SPECS: Spec[] = [
     goal: "Median-filtered level with an overflow interlock that locks the pump off.", challenge: "Compare median vs average during splash spikes." }),
   S({ title: "Rotary-Encoder Menu System", band: "Std 9–10", kind: "custom", custom: customEncoderMenu,
     partsList: ["Controller Board", "Breadboard", "Rotary Encoder KY-040", "OLED", "Green LED", "220Ω Resistor"],
-    wiringList: ["Encoder VCC/GND rails, CLK → D2, DT → A0, SW → D4.", "OLED SDA → A4, SCL → A5. Select LED D9 through 220Ω."],
+    wiringList: ["Encoder VCC/GND rails, CLK → D2, DT → D3, SW → D4.", "OLED SDA → A4, SCL → A5. Select LED D9 through 220Ω."],
     goal: "Turn to browse a menu, push to select.", challenge: "Make selection actually switch the LED pattern." }),
   S({ title: "Keypad PIN Lock with Lockout", band: "Std 9–10", kind: "custom", custom: customPinLockout,
     partsList: ["Controller Board", "Breadboard", "Keypad", "Servo SG90", "Buzzer", "Red LED", "220Ω Resistor"],
-    wiringList: ["Keypad VCC/GND rails, OUT → A0 (key slider).", "Lock servo SIG → D9, buzzer + → D8, lockout LED D10 through 220Ω."],
+    wiringList: ["Keypad VCC/GND rails, SCL ← D12, SDO → D11 (TTP229 2-wire serial; key slider).", "Lock servo SIG → D9, buzzer + → D8, lockout LED D10 through 220Ω."],
     goal: "Three wrong keys trigger an 8-second lockout.", challenge: "Double the lockout after each failed set." }),
   S({ title: "IR Remote Appliance Controller", band: "Std 9–10", kind: "digitalAlert", part: "ir_receiver", partLabel: "IR Receiver", value: 840, unit: "% signal", readName: "IR", onMsg: "REMOTE command - appliance ON", offMsg: "no remote signal", ledColor: "white",
     goal: "A TV-remote style IR command switches the appliance LED.", challenge: "Decode two different commands (on/off)." }),
@@ -2240,7 +2259,7 @@ const SPECS: Spec[] = [
     goal: "Feedback control holds motor speed at the target.", challenge: "Add integral action to remove steady error." }),
   S({ title: "Colour Sorter Pro: Calibrated TCS3200", band: "Std 9–10", kind: "custom", custom: customColourSorter, value: 300,
     partsList: ["Controller Board", "Breadboard", "TCS3200 Colour Sensor", "Servo SG90", "Green LED", "220Ω Resistor"],
-    wiringList: ["TCS3200 VCC/GND rails, S0→D4 S1→D5 S2→D6 S3→D7, OUT → A0.", "Gate servo SIG → D9. Sorted LED D8 through 220Ω."],
+    wiringList: ["TCS3200 VCC/GND rails, S0→D4 S1→D5 S2→D6 S3→D7, OUT → D8 (frequency, pulseIn).", "Gate servo SIG → D9. Sorted LED D12 through 220Ω."],
     goal: "Calibrate colour bands and sort with measured thresholds.", challenge: "Reject unknown colours into a fourth bin." }),
   S({ title: "Double-Clap Pattern Detector", band: "Std 9–10", kind: "custom", custom: customDoubleClap,
     partsList: ["Controller Board", "Breadboard", "Sound Sensor", "Amber LED", "220Ω Resistor", "Buzzer"],
@@ -2248,7 +2267,7 @@ const SPECS: Spec[] = [
     goal: "Two claps toggle the lamp; single noises are ignored.", challenge: "Require a triple clap instead." }),
   S({ title: "Gas-Leak Graded Alarm with Baseline Calibration", band: "Std 9–10", kind: "custom", custom: customGasGraded,
     partsList: ["Controller Board", "Breadboard", "MQ-2 Gas Sensor (sim)", "Pushbutton", "3× LED", "3× 220Ω Resistors", "Buzzer"],
-    wiringList: ["MQ-2 VCC/GND rails, AO → A0, DO → D12. Calibrate button D2 → GND.", "Safe/warn/alarm LEDs D9/D10/D11 through 220Ω each. Buzzer D8."],
+    wiringList: ["MQ-2 VCC/GND rails, AO → A0 (analog graded reading). Calibrate button D2 → GND.", "Safe/warn/alarm LEDs D9/D10/D11 through 220Ω each. Buzzer D8."],
     goal: "Safe/warn/alarm bands relative to a calibrated baseline.", challenge: "Auto-calibrate baseline during warm-up." }),
   S({ title: "Smart Irrigation Decision Matrix (Rain Veto)", band: "Std 9–10", kind: "custom", custom: customIrrigation,
     partsList: ["Controller Board", "Breadboard", "Soil Moisture Sensor", "Rain Sensor", "Water Pump (model)", "Blue LED", "220Ω Resistor"],
@@ -2256,7 +2275,7 @@ const SPECS: Spec[] = [
     goal: "Water only when dry AND not raining, with cutoff + cooldown.", challenge: "Add a tank-empty veto input." }),
   S({ title: "Parking Slot Counter Direction-Aware", band: "Std 9–10", kind: "custom", custom: customParkingCounter,
     partsList: ["Controller Board", "Breadboard", "2× IR Sensor", "OLED", "Green LED", "220Ω Resistor"],
-    wiringList: ["Entry sensor A OUT → A0, sensor B OUT → A1, VCC/GND rails.", "OLED SDA → A4, SCL → A5. Slots LED D9 through 220Ω."],
+    wiringList: ["Entry sensor A OUT → D2, sensor B OUT → D3 (digital), VCC/GND rails.", "OLED SDA → A4, SCL → A5. Slots LED D9 through 220Ω."],
     goal: "Sensor order tells entry from exit; free slots stay truthful.", challenge: "Handle a car reversing out mid-entry." }),
   S({ title: "Reaction Timer Statistics", band: "Std 9–10", kind: "custom", custom: customReactionStats,
     partsList: ["Controller Board", "Breadboard", "Pushbutton", "Green LED", "220Ω Resistor", "Buzzer"],
@@ -2266,7 +2285,7 @@ const SPECS: Spec[] = [
     goal: "Measure dot/dash durations and decode timing precisely.", challenge: "Auto-set the dot/dash threshold from your speed." }),
   S({ title: "Environmental Data Logger CSV", band: "Std 9–10", kind: "custom", custom: customLogger, part: "temp_humidity", partLabel: "Environment Sensor", value: 660, unit: "°C", lo: 0, hi: 50, readName: "Environment",
     partsList: ["Controller Board", "Breadboard", "Temp + Humidity Sensor", "RTC DS3231", "OLED", "Green LED", "220Ω Resistor"],
-    wiringList: ["Sensor VCC/GND rails, OUT → A0.", "RTC + OLED share I2C SDA → A4, SCL → A5. Log LED D9 through 220Ω."],
+    wiringList: ["Environment sensor VCC/GND rails, DATA → D4 (one-wire digital).", "RTC + OLED share I2C SDA → A4, SCL → A5. Log LED D9 through 220Ω."],
     goal: "CSV-style Serial log ready to paste into a spreadsheet.", challenge: "Add a timestamp column from millis()." }),
 
   // ---- Std 11–12 (20)
@@ -2274,7 +2293,7 @@ const SPECS: Spec[] = [
     goal: "Differential steering from two line sensors; lost line = STOP.", challenge: "Tune steering gains until corners are smooth." }),
   S({ title: "Simulated GPS Geofence Tracker", band: "Std 11–12", kind: "custom", custom: customGpsGeofence,
     partsList: ["Controller Board", "Breadboard", "GPS Module (sim)", "Potentiometer", "OLED", "Green LED", "220Ω Resistor", "Buzzer"],
-    wiringList: ["GPS VCC/GND rails, TX → A1, RX ← D3 (simulated link). Distance knob OUT → A2.", "OLED SDA → A4, SCL → A5. Inside LED D9 through 220Ω, buzzer D8."],
+    wiringList: ["GPS VCC/GND rails, TX → D10, RX ← D11 (SoftwareSerial, simulated link only). Distance knob OUT → A2.", "OLED SDA → A4, SCL → A5. Inside LED D9 through 220Ω, buzzer D8."],
     goal: "Inside/outside a school geofence — fictional position only.", challenge: "Add a 20 m warning ring before the fence." }),
   S({ title: "RFID Attendance Register: CSV + Duplicate-Scan Guard", band: "Std 11–12", kind: "rfid", value: 800, onMsg: "ACCESS logged (simulated)", offMsg: "waiting for card (simulated)",
     goal: "Simulated lab access taps with an audit count.", challenge: "Log denied taps separately from accepted." }),
@@ -2318,7 +2337,7 @@ const SPECS: Spec[] = [
     goal: "Classroom AQI estimate with a ventilation warning.", challenge: "Add good/moderate/poor colour bands." }),
   S({ title: "Adaptive Traffic Signal Density Sensing", band: "Std 11–12", kind: "custom", custom: customTrafficAdaptive,
     partsList: ["Controller Board", "Breadboard", "2× IR Sensor", "Traffic Light Module", "OLED"],
-    wiringList: ["Lane A OUT → A0, lane B OUT → A1, VCC/GND rails.", "Traffic R→D8 Y→D9 G→D10 GND→GND. OLED SDA → A4, SCL → A5."],
+    wiringList: ["Lane A OUT → D2, lane B OUT → D3 (digital), VCC/GND rails.", "Traffic R→D8 Y→D9 G→D10 GND→GND. OLED SDA → A4, SCL → A5."],
     goal: "Green time adapts to lane density, bounded and safe.", challenge: "Give the emptier lane a minimum green." }),
   S({ title: "Model Elevator Encoder Limits & Queue", band: "Std 11–12", kind: "custom", custom: customElevator,
     partsList: ["Controller Board", "Breadboard", "Pushbutton", "IR Sensor", "Servo SG90", "2× LED", "2× 220Ω Resistors"],
@@ -2334,7 +2353,7 @@ const SPECS: Spec[] = [
     goal: "Parse G1/M5 style commands into XY motion.", challenge: "Draw a square from four G1 commands." }),
   S({ title: "Capstone Smart School Lab Safety System", band: "Std 11–12", kind: "custom", custom: customCapstone,
     partsList: ["Controller Board", "Breadboard", "MQ-2 Gas Sensor (sim)", "Flame Sensor (sim)", "PIR Motion", "OLED", "Relay Module", "LED Lamp", "220Ω Resistor", "Buzzer"],
-    wiringList: ["Gas AO → A0, DO → D12. Flame OUT → A1. PIR OUT → D2. VCC/GND rails.", "OLED SDA → A4, SCL → A5. Relay SIG → D8, COM → 5V, NO → 220Ω → lamp → GND. Buzzer D11."],
+    wiringList: ["Gas AO → A0. Flame AO → A1. PIR OUT → D2. VCC/GND rails.", "OLED SDA → A4, SCL → A5. Relay SIG → D8, COM → 5V, NO → 220Ω → lamp → GND. Buzzer D11."],
     goal: "Integrated gas/flame/motion model with alarm priority.", challenge: "Add a sensor-fault state that fails safe." }),
 
   // ---- Mixed bands (20)
@@ -2360,7 +2379,7 @@ const SPECS: Spec[] = [
     goal: "Practise dot/dash timing with instant feedback.", challenge: "Spell HELLO without a mistake." }),
   S({ title: "Greenhouse Climate Logger", band: "Std 9–10", kind: "custom", custom: customLogger, part: "dht11", partLabel: "DHT11", signal: "DATA", value: 640, unit: "°C", lo: 0, hi: 50, readName: "Greenhouse",
     partsList: ["Controller Board", "Breadboard", "DHT11", "RTC DS3231", "OLED", "Green LED", "220Ω Resistor"],
-    wiringList: ["DHT11 VCC/GND rails, DATA → A0.", "RTC + OLED share I2C SDA → A4, SCL → A5. Log LED D9 through 220Ω."],
+    wiringList: ["DHT11 VCC/GND rails, DATA → D4 (one-wire digital).", "RTC + OLED share I2C SDA → A4, SCL → A5. Log LED D9 through 220Ω."],
     goal: "Logging-only greenhouse climate record (no pump/fan).", challenge: "Flag frost risk below 5°C." }),
   S({ title: "Line-Follower Tuning Lab: Kp/Ki/Kd Playground", band: "Std 9–10", kind: "motor", mode: "line", value: 240, value2: 820,
     goal: "Tune left/right PWM until the robot tracks straight.", challenge: "Record best gains for sharp vs gentle curves." }),
@@ -2370,15 +2389,15 @@ const SPECS: Spec[] = [
     goal: "PID control of a simulated heater with anti-windup.", challenge: "Compare P-only vs full PID overshoot." }),
   S({ title: "Attendance by PIN + Photo-Log Concept", band: "Std 9–10", kind: "custom", custom: customPinLockout,
     partsList: ["Controller Board", "Breadboard", "Keypad", "Servo SG90", "Buzzer", "Red LED", "220Ω Resistor"],
-    wiringList: ["Keypad VCC/GND rails, OUT → A0 (key slider).", "Gate servo SIG → D9, buzzer + → D8, lockout LED D10 through 220Ω."],
+    wiringList: ["Keypad VCC/GND rails, SCL ← D12, SDO → D11 (TTP229 2-wire serial; key slider).", "Gate servo SIG → D9, buzzer + → D8, lockout LED D10 through 220Ω."],
     goal: "PIN attendance with a simulated photo-log timestamp. No real camera, network or student data.", challenge: "Log late arrivals after a cut-off key." }),
   S({ title: "Weather Data Doctor: Find Bad Readings", band: "Std 11–12", kind: "custom", custom: customDataQuality,
     partsList: ["Controller Board", "Breadboard", "BME280", "DHT11", "OLED", "Amber LED", "220Ω Resistor"],
-    wiringList: ["BME280 + OLED share I2C SDA → A4, SCL → A5. DHT11 DATA → A0, VCC/GND rails.", "Mismatch LED D9 through 220Ω."],
+    wiringList: ["BME280 (3.3V only) + OLED share I2C SDA → A4, SCL → A5. DHT11 DATA → D4, VCC/GND rails.", "Mismatch LED D9 through 220Ω."],
     goal: "Cross-check two sensors; flag mismatch, hide nothing.", challenge: "Vote with a third sensor." }),
   S({ title: "Bridge Load Monitor", band: "Std 9–10", kind: "custom", custom: customBridgeLoad,
     partsList: ["Controller Board", "Breadboard", "Load Cell + HX711", "OLED", "Amber LED", "220Ω Resistor", "Buzzer"],
-    wiringList: ["Load cell VCC/GND rails, DT → A0, SCK → D12.", "OLED SDA → A4, SCL → A5. Overload LED D9 through 220Ω, buzzer D8."],
+    wiringList: ["Load cell + HX711 VCC/GND rails, DT → D11, SCK → D12.", "OLED SDA → A4, SCL → A5. Overload LED D9 through 220Ω, buzzer D8."],
     goal: "Model bridge load with overload warning before failure.", challenge: "Add a safety margin band at 80% load." }),
   S({ title: "Kalman-Filter Distance Estimator", band: "Std 11–12", kind: "custom", custom: customKalman,
     partsList: ["Controller Board", "Breadboard", "Ultrasonic HC-SR04", "Potentiometer", "OLED", "Amber LED", "220Ω Resistor"],

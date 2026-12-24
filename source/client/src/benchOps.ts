@@ -11,9 +11,11 @@
 import {
 BOARD_TYPES,
 COMP_META,
+PI_TYPES,
 compLabel,
 firmwarePins,
 logicalBoardPin,
+piGpioPins,
 pinDefs,
 pinLocalRotated,
 type Comp,
@@ -78,17 +80,20 @@ export function moveWireEndpoint(
 export function codeMismatchWarnings(project: Project): string[] {
   const board = project.components.find((c) => BOARD_TYPES.has(c.type));
   if (!board) return [];
-  const codePins = firmwarePins(project.code);
+  // Pi Python reports native GPIO pins (I2C = GPIO2/GPIO3); wires
+  // on a Pi board are native too. Arduino keeps logical D/A pins.
+  const isPi = PI_TYPES.has(board.type);
+  const codePins = isPi ? piGpioPins(project.code) : firmwarePins(project.code);
   if (codePins.size === 0) return [];
-  const wired = new Map<string, string>(); // logical pin -> other part label
+  const wired = new Map<string, string>(); // logical/native pin -> other part label
   for (const w of project.wires) {
     for (const [mine, theirs] of [
       [w.from, w.to],
       [w.to, w.from],
     ] as const) {
       if (mine.comp !== board.id) continue;
-      const logical = logicalBoardPin(board.type, mine.pin);
-      if (!/^(D\d+|A\d)$/.test(logical)) continue;
+      const logical = isPi ? mine.pin : logicalBoardPin(board.type, mine.pin);
+      if (isPi ? !/^GPIO\d+$/.test(logical) : !/^(D\d+|A\d)$/.test(logical)) continue;
       const other = project.components.find((c) => c.id === theirs.comp);
       wired.set(logical, other ? `${compLabel(other)} ${theirs.pin}` : theirs.pin);
     }
@@ -102,7 +107,7 @@ export function codeMismatchWarnings(project: Project): string[] {
     const near = unusedWired[0];
     out.push(
       near
-        ? `Code/wire pin mismatch: sketch uses ${cp} but no wire is on ${cp}; the wire is on ${near} (${wired.get(near)}), which the sketch never drives. Move the wire end to ${cp} or change the sketch pin to ${near.slice(1)}.`
+        ? `Code/wire pin mismatch: sketch uses ${cp} but no wire is on ${cp}; the wire is on ${near} (${wired.get(near)}), which the sketch never drives. Move the wire end to ${cp} or change the sketch pin to ${near.replace(/^(?:D|GPIO)/, "")}.`
         : `Code/wire pin mismatch: sketch uses ${cp} but no wire connects ${cp} — that part will not respond.`,
     );
   }

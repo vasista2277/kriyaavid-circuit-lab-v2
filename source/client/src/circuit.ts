@@ -5554,10 +5554,22 @@ export function piGpioPins(code: string): Set<string> {
     pins.add(`GPIO${m[1]}`);
     pins.add(`GPIO${m[2]}`);
   }
+  // Pi I2C helpers (OLED/BMP280/BME280/Camera in kriyaavid_sim)
+  // really use SDA=GPIO2, SCL=GPIO3 — report those native pins,
+  // never the Arduino A4/A5 alias (2026-12-24 shared fix).
+  if (/\b(?:OLED|BMP280|BME280|Camera)\s*\(/.test(noComments)) {
+    pins.add("GPIO2");
+    pins.add("GPIO3");
+  }
   return pins;
 }
 
 export function firmwarePins(code: string): Set<string> {
+  // Pi Python is not an Arduino sketch: report native BCM GPIO
+  // pins (I2C OLED = GPIO2/GPIO3), never A4/A5.
+  if (/from\s+gpiozero|import\s+gpiozero|kriyaavid_sim|\bOLED\s*\(/.test(code)) {
+    return piGpioPins(code);
+  }
   const clean = stripCodeForPinScan(code);
   const consts = pinConsts(clean);
   const pins = new Set<string>();

@@ -167,8 +167,8 @@ export const CATALOGUE_PAGE = 36;
 const thumbCache = new Map<string, Project>();
 /** Exact-variant parts list per catalogue card, derived from the real
  *  build (resistor ohm, battery volts, LED colour, coil volts…) and
- *  cached by title like the thumbnail. Stored pr.parts stays for
- *  search/parity; the card shows the exact take-this-part names. */
+ *  cached by title like the thumbnail. Stored pr.parts carries the
+ *  same exact names for search/parity; the card adds counts. */
 const exactPartsCache = new Map<string, string[]>();
 function exactPartsFor(pr: Project30): string[] {
   let hit = exactPartsCache.get(pr.title);

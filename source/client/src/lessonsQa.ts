@@ -14,7 +14,7 @@
 // remains HOLD 0/29, bench proof 0/568.
 
 import {
-  BOARD_TYPES, COMP_META, analogReadValue, boardLayout, compLabel, digitalReadValue,
+  BOARD_TYPES, COMP_META, analogReadValue, boardLayout, digitalReadValue,
   dhtReading, i2cSensorReading, keypadKeyReading, noCodeOutputs,
   pulseInValue, uartLinkReading, validateProject,
   type Comp, type CompType, type Project,
@@ -174,7 +174,7 @@ export async function runLessonsQa(
     if (!codeErr) L.codeClean++;
     else failures.push(`Lesson ${no} code: ${codeErr}`);
     // (g) catalogue parts = bench parts
-    const benchParts = [...new Set(p.components.map((c) => compLabel(c)))].sort();
+    const benchParts = [...new Set(p.components.map((c) => exactPartName(c)))].sort();
     const catParts = [...lesson.meta.parts].sort();
     if (JSON.stringify(benchParts) === JSON.stringify(catParts)) L.catalogueParity++;
     else failures.push(`Lesson ${no} catalogue parts != bench parts`);
@@ -462,7 +462,7 @@ export async function runLessonsQa(
     for (const list of parityLists) {
       for (const item of list) {
         catalogue.partsParityTotal++;
-        const benchParts = [...new Set(item.build().components.map((c) => compLabel(c)))].sort();
+        const benchParts = [...new Set(item.build().components.map((c) => exactPartName(c)))].sort();
         const catParts = [...new Set(item.parts)].sort();
         if (JSON.stringify(benchParts) === JSON.stringify(catParts)) catalogue.partsParity++;
         else failures.push(`Catalogue parts != bench parts: ${item.title}`);
