@@ -1,0 +1,4360 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --font-sans: ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* KRIYAAVID brand: navy / burgundy / gold / warm white, full colour.
+   Light scheme matches the QA'd reference app contrast pairs.
+   No external fonts — system stack only. */
+:root {
+  color-scheme: light;
+  --bg: #fffff0;
+  --surface: #ffffff;
+  --surface2: #fff8e7;
+  --text: #171717;
+  --dim: #57534e;
+  --border: #e7ddc8;
+  --accent: #111111;
+  --on-accent: #ffffff;
+  --navy: #102a5c;
+  --navy2: #0b1e42;
+  --burgundy: #7a1e2b;
+  --gold: #c9a227;
+  --gold-soft: #ffe9a8;
+  --warm: #fffff0;
+  --radius: 14px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+html,
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+}
+
+/* Layout-crop guards (2026-12-20): border-box everywhere, flex/grid
+   children may shrink below min-content (utilities like min-w-11
+   still win), long words wrap instead of cropping mid-word at a
+   panel edge. Overflow-x hidden above is only a backstop. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  min-width: 0;
+}
+body {
+  overflow-wrap: break-word;
+}
+img,
+svg,
+canvas {
+  max-width: 100%;
+}
+
+@layer base {
+  /* 44px minimum touch targets everywhere. */
+  button,
+  [role="button"],
+  select,
+  summary,
+  input:not([type="checkbox"], [type="radio"]) {
+    /* 44px floor at EVERY text size, incl. Extra small (root 14px). */
+    min-height: max(44px, 2.75rem);
+  }
+  input[type="range"] {
+    min-height: max(44px, 2.75rem);
+    accent-color: var(--burgundy);
+    /* Horizontal drag must move the slider, never scroll the page;
+       vertical page scroll still works starting on the slider. */
+    touch-action: pan-y;
+    cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    width: 28px;
+    height: 28px;
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 28px;
+    height: 28px;
+  }
+  input[type="checkbox"] {
+    width: 1.5rem;
+    height: 1.5rem;
+    accent-color: var(--burgundy);
+    flex: none;
+  }
+  :focus-visible {
+    outline: 3px solid #111111;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 5px var(--gold);
+  }
+  /* SVG bench focus ring lives UNLAYERED at the end of this file — see
+     the note there. A layered rule here loses to the shell SDK's
+     unlayered :where(:focus-visible) ring, whose px lengths become SVG
+     user units on the bench (giant blue disc bug, 2026-12-19). */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #b8a678;
+    border-radius: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+.skip-link {
+  position: absolute;
+  left: 0.5rem;
+  top: -4rem;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  border-radius: 0 0 0.75rem 0.75rem;
+  background: var(--gold);
+  color: var(--navy2);
+  font-weight: 700;
+}
+.skip-link:focus-visible {
+  top: 0;
+}
+
+/* SVG bench focus — MUST stay unlayered with !important.
+   Root cause of the giant blue circle (user screenshots 6:43 PM and
+   6:59 PM, 2026-12-19, wiring from a breadboard pin): pin hit-circles
+   are focusable (tabIndex 0 / -1), so pointer-down focuses them. The
+   shell SDK injects an UNLAYERED `:where(:focus-visible)` rule
+   (outline 2px solid blue, offset 2px, box-shadow spread 4px).
+   Unlayered author CSS beats @layer CSS regardless of specificity, so
+   the previous `svg :focus-visible` reset inside `@layer base` never
+   applied. On the bench, CSS px lengths are SVG user units
+   (1 unit ≈ 65–130 screen px), so that ring painted a bench-covering
+   blue disc with a pale halo. Keyboard focus stays visible via a thin
+   burgundy stroke ring sized in bench units. */
+svg :focus,
+svg :focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
+  box-shadow: none !important;
+}
+svg :focus-visible {
+  stroke: var(--burgundy);
+  stroke-width: 0.07;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Sketch · Serial · Checks scroll regions: each panel scrolls on its own
+   (wheel, trackpad, touch swipe, scrollbar drag, keyboard) and never
+   chains into the page/bench behind it. Visible scrollbar = affordance. */
+.panel-scroll {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: #b8a678 transparent;
+}
+.panel-scroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.panel-scroll::-webkit-scrollbar-thumb {
+  background: #b8a678;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.panel-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Contact-sheet silhouette audit: hide every printed label inside part art
+   so shape alone must identify the part. */
+.part-art-text-off text {
+  display: none !important;
+}
+
+/* Teacher settings: strong contrast + reduce movement (instant-apply,
+   reversible; brand colours deepen, never black-and-white). */
+body.strong-contrast {
+  --dim: #332e26;
+  --border: #8a7a55;
+  --text: #0d0d0d;
+}
+body.strong-contrast :focus-visible {
+  outline-width: 4px;
+}
+body.reduce-motion *,
+body.reduce-motion *::before,
+body.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Text/UI size system (2026-12-20): Extra small · Small · Normal
+   (middle, default) · Large · Extra large. Root font-size drives
+   rem spacing/buttons/boxes; these tokens drive text. Floors:
+   no text <12px, inputs >=16px (text-base), targets >=44px above.
+   Bench part true-mm scale / pin labels / 3D geometry never scale. */
+:root[data-ui-size="xs"] {
+  --text-xs: 12px; --text-xs--line-height: 16px;
+  --text-sm: 13px; --text-sm--line-height: 18px;
+  --text-base: 14px; --text-base--line-height: 20px;
+  --text-lg: 16px; --text-lg--line-height: 22px;
+  --text-xl: 18px; --text-xl--line-height: 24px;
+  --text-2xl: 20px; --text-2xl--line-height: 26px;
+}
+:root[data-ui-size="small"] {
+  --text-xs: 12px; --text-xs--line-height: 16px;
+  --text-sm: 13px; --text-sm--line-height: 19px;
+  --text-base: 15px; --text-base--line-height: 21px;
+  --text-lg: 17px; --text-lg--line-height: 24px;
+  --text-xl: 19px; --text-xl--line-height: 26px;
+  --text-2xl: 22px; --text-2xl--line-height: 30px;
+}
+:root[data-ui-size="large"] {
+  --text-xs: 13px; --text-xs--line-height: 18px;
+  --text-sm: 15px; --text-sm--line-height: 21px;
+  --text-base: 17px; --text-base--line-height: 24px;
+  --text-lg: 19px; --text-lg--line-height: 27px;
+  --text-xl: 22px; --text-xl--line-height: 30px;
+  --text-2xl: 26px; --text-2xl--line-height: 34px;
+}
+:root[data-ui-size="xl"] {
+  --text-xs: 14px; --text-xs--line-height: 19px;
+  --text-sm: 16px; --text-sm--line-height: 22px;
+  --text-base: 18px; --text-base--line-height: 26px;
+  --text-lg: 20px; --text-lg--line-height: 28px;
+  --text-xl: 24px; --text-xl--line-height: 32px;
+  --text-2xl: 28px; --text-2xl--line-height: 36px;
+}
+/* Inputs never below 16px (anti-zoom), even at Extra small. */
+input, select, textarea { font-size: max(16px, 1em); }
+
+/* Palette variant selectors: 13px so the selected variant reads in
+   full inside a narrow tile (the 16px anti-zoom floor above would
+   truncate it mid-word). Still above the 12px text floor. */
+select.tile-variant-select {
+  font-size: 12px;
+  letter-spacing: -0.2px;
+}
+
+/* ===== Ideal idle toolbar (2026-12-20) =====
+   Header + toolbar = ONE sticky bar. It never scrolls away, never
+   scrolls internally (no overflow-x anywhere), labels never split
+   mid-button, icon+label always side by side. Desktop: brand/nav
+   row + one toolbar row + slim status line. Phone (<=639px): title
+   row + primary row (Projects Mentor Settings Run Checks) +
+   secondary row (Reset Sound Speed New Parts Code 3D Save) + status
+   (max 2 lines). Toolbar type is capped per width so all five text
+   sizes fit without scroll; floor 12px, targets >=44px. */
+:root { --lab-fs: 14px; }
+:root[data-ui-size="xs"] { --lab-fs: 12.5px; }
+:root[data-ui-size="small"] { --lab-fs: 13px; }
+:root[data-ui-size="large"] { --lab-fs: 15px; }
+:root[data-ui-size="xl"] { --lab-fs: 16px; }
+.lab-top {
+  position: sticky; top: 0; z-index: 40;
+  width: 100%; max-width: 100%;
+  background: #fffff0;
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 1px 0 var(--border);
+}
+.lab-bar {
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: 6px; max-width: 1800px; margin: 0 auto;
+  padding: 6px 12px 5px;
+}
+.lab-brand { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 0 1 auto; order: 1; }
+.lab-crest {
+  width: 42px; height: 42px; flex: none; border-radius: 9999px;
+  background: #fff; object-fit: cover; box-shadow: 0 0 0 1px var(--border);
+}
+.lab-brand-text { min-width: 0; }
+.lab-title {
+  font-size: 20px; font-weight: 800; line-height: 1.12;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lab-subtitle {
+  font-size: 12px; font-weight: 700; letter-spacing: .14em;
+  color: #525252; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.lab-bar .lab-btn {
+  min-height: 44px; height: 44px; flex: none;
+  padding: 0 14px; font-size: var(--lab-fs); line-height: 1;
+  white-space: nowrap; overflow: hidden;
+  /* Never cropped mid-button (2026-12-20 Settings/Bigger-bench
+     screenshot): a button wider than the bar wraps whole to the
+     next row, and can never exceed the bar itself. */
+  max-width: 100%;
+}
+.lab-brand { max-width: 100%; }
+.lab-speed { max-width: 100%; }
+/* Bench toolbar (Undo…Bigger bench): whole buttons wrap, never cut. */
+.bench-tools { max-width: 100%; }
+.bench-tools > button {
+  max-width: 100%; white-space: nowrap; flex: none;
+}
+.bench-tools > h2 { min-width: 0; }
+.lab-bar .lab-projects { margin-left: auto; order: 1; }
+.lab-bar .lab-mentor, .lab-bar .lab-settings { order: 1; }
+.lab-break { flex-basis: 100%; height: 0; order: 2; }
+.lab-break-mid { display: none; }
+.lab-break-2 { order: 4; }
+.lab-bar .lab-run { order: 3; min-width: 96px; padding: 0 20px; font-size: calc(var(--lab-fs) + 1px); }
+.lab-bar .lab-reset, .lab-bar .lab-sound, .lab-bar .lab-speed,
+.lab-bar .lab-new, .lab-bar .lab-parts, .lab-bar .lab-code,
+.lab-bar .lab-3d, .lab-bar .lab-checks, .lab-bar .lab-save { order: 3; }
+.lab-bar .lab-sound { min-width: 104px; }
+.lab-bar .lab-new { min-width: 118px; }
+.lab-bar .lab-3d { min-width: 148px; }
+.lab-bar .lab-checks { min-width: 122px; }
+.lab-bar .lab-save { min-width: 68px; }
+.lab-speed {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  height: 44px; font-size: var(--lab-fs); font-weight: 700; white-space: nowrap;
+}
+.lab-speed-select {
+  height: 44px; min-height: 44px; width: 76px; flex: none;
+  padding: 0 6px 0 12px; font-size: max(16px, var(--lab-fs)); font-weight: 700;
+}
+.lab-status {
+  order: 5; flex: 1 1 100%; min-width: 0;
+  font-size: 12.5px; font-weight: 600; line-height: 1.3;
+  color: var(--navy); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+  min-height: 16px;
+}
+/* Tight desktop / projector: shrink padding + type before wrapping. */
+@media (max-width: 1439px) {
+  .lab-bar .lab-btn { padding: 0 10px; font-size: min(var(--lab-fs), 13.5px); }
+  .lab-bar .lab-run { min-width: 88px; padding: 0 16px; font-size: min(calc(var(--lab-fs) + 1px), 14.5px); }
+  .lab-bar .lab-sound { min-width: 94px; }
+  .lab-bar .lab-new { min-width: 106px; }
+  .lab-bar .lab-3d { min-width: 134px; }
+  .lab-bar .lab-checks { min-width: 112px; }
+  .lab-speed { font-size: min(var(--lab-fs), 13.5px); }
+  .lab-speed-select { width: 70px; }
+  .lab-title { font-size: 19px; }
+}
+@media (max-width: 1159px) {
+  .lab-bar { gap: 5px; padding: 5px 8px 4px; }
+  .lab-bar .lab-btn { padding: 0 8px; font-size: min(var(--lab-fs), 12.5px); }
+  .lab-bar .lab-run { min-width: 80px; padding: 0 13px; font-size: min(calc(var(--lab-fs) + 1px), 13.5px); }
+  .lab-bar .lab-sound { min-width: 86px; }
+  .lab-bar .lab-new { min-width: 98px; }
+  .lab-bar .lab-3d { min-width: 124px; }
+  .lab-bar .lab-checks { min-width: 104px; }
+  .lab-bar .lab-save { min-width: 60px; }
+  .lab-speed { font-size: min(var(--lab-fs), 12.5px); gap: 4px; }
+  .lab-speed-select { width: 64px; padding: 0 2px 0 8px; }
+  .lab-crest { width: 38px; height: 38px; }
+  .lab-title { font-size: 18px; }
+  .lab-subtitle { letter-spacing: .08em; }
+}
+/* Tablet: toolbar may take a second whole row, never mid-button. */
+@media (max-width: 1023px) {
+  .lab-bar .lab-btn, .lab-speed { flex: 0 1 auto; }
+}
+/* Phone: exactly title + 2 toolbar rows + slim status. */
+@media (max-width: 639px) {
+  .lab-bar { gap: 4px; padding: 5px 6px 4px; }
+  .lab-brand { flex: 1 1 100%; order: 1; gap: 8px; }
+  .lab-crest { width: 36px; height: 36px; }
+  .lab-title { font-size: 17px; }
+  .lab-subtitle { font-size: 12px; letter-spacing: 0; }
+  .lab-hide-phone { display: none; }
+  .lab-break-1 { order: 2; }
+  .lab-break-mid { display: block; order: 4; }
+  .lab-break-2 { order: 6; }
+  .lab-bar .lab-btn { height: 44px; min-height: 44px; padding: 0; min-width: 0; }
+  /* Row 1: Projects Mentor Settings Run Checks */
+  .lab-bar .lab-projects { order: 3; margin-left: 0; flex: 1.05 1 0; font-size: 12.5px; letter-spacing: -.2px; }
+  .lab-bar .lab-mentor { order: 3; flex: .95 1 0; font-size: 12.5px; letter-spacing: -.2px; }
+  .lab-bar .lab-settings { order: 3; flex: 1.05 1 0; font-size: 12.5px; letter-spacing: -.2px; }
+  .lab-bar .lab-run { order: 3; flex: .85 1 0; min-width: 0; padding: 0 2px; font-size: 14px; }
+  .lab-bar .lab-checks { order: 3; flex: 1.6 1 0; min-width: 0; font-size: 12.5px; letter-spacing: -.2px; }
+  /* Row 2: Reset Sound Speed New Parts Code 3D Save */
+  .lab-bar .lab-reset { order: 5; flex: 1.05 1 0; font-size: 12px; letter-spacing: -.2px; }
+  .lab-bar .lab-sound { order: 5; flex: 1.05 1 0; min-width: 0; font-size: 12px; letter-spacing: -.2px; }
+  .lab-bar .lab-speed { order: 5; flex: 2 1 0; min-width: 0; gap: 2px; font-size: 12px; letter-spacing: -.2px; justify-content: center; }
+  .lab-speed-select { width: 34px; padding: 0; text-align: center; font-size: 16px; }
+  .lab-speed > span { flex: none; }
+  .lab-bar .lab-new { order: 5; flex: 1 1 0; min-width: 0; font-size: 12px; letter-spacing: -.5px; }
+  .lab-bar .lab-parts { order: 5; flex: 1.1 1 0; min-width: 0; font-size: 12px; letter-spacing: -.5px; }
+  .lab-bar .lab-code { order: 5; flex: 1.2 1 0; min-width: 0; font-size: 12px; letter-spacing: -.3px; }
+  .lab-bar .lab-3d { order: 5; flex: .65 1 0; min-width: 0; font-size: 12px; }
+  .lab-bar .lab-save { order: 5; flex: .9 1 0; min-width: 0; font-size: 12px; }
+  .lab-status {
+    order: 7; font-size: 12px; white-space: normal;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    min-height: 31px;
+  }
+}
+
+/* ===== Table fully visible + bottom footer (2026-12-20) =====
+   App shell = 100dvh column: header/toolbar auto, main 1fr,
+   footer auto. Bench card fills its grid cell; the bench TABLE
+   (svg) flexes to the remaining height so its bottom border is
+   always inside the viewport — no page scroll to see it. Panels
+   scroll internally. */
+.lab-shell {
+  height: 100dvh; max-height: 100dvh;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.lab-shell > .lab-top { flex: none; position: relative; }
+.lab-main {
+  flex: 1 1 auto; min-height: 0; width: 100%;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.lab-bench-section { min-height: 0; height: 100%; }
+.lab-bench-card {
+  height: 100%; min-height: 0;
+  display: flex; flex-direction: column;
+}
+.lab-bench-card > .bench-tools,
+.lab-bench-card > .lab-live-controls,
+.lab-bench-card > .lab-serial-strip { flex: none; }
+.lab-bench-table-wrap { flex: 1 1 auto; min-height: 140px; }
+.lab-bench-table { height: 100%; display: block; cursor: grab; }
+.lab-bench-table:active { cursor: grabbing; }
+.lab-live-controls { max-height: 24dvh; overflow-y: auto; }
+.lab-checks-summary { flex: none; max-height: 92px; overflow-y: auto; }
+.lab-palette, .lab-mentor-wrap {
+  min-height: 0; max-height: 100%; overflow-y: auto;
+  scrollbar-width: thin; scrollbar-color: #b8a678 transparent;
+}
+.lab-collapsed { flex: none; }
+.lab-footer {
+  flex: none; text-align: center;
+  font-size: 12px; line-height: 1.35; font-weight: 600;
+  color: var(--dim); background: var(--bg);
+  border-top: 1px solid var(--border);
+  padding: 4px 12px calc(4px + env(safe-area-inset-bottom, 0px));
+}
+.lab-footer a { color: var(--navy); font-weight: 700; }
+@media (max-width: 1023px) {
+  /* Phone/tablet single column: bench row flexes, palette/mentor
+     become capped internal-scroll rows so the table bottom and
+     footer never leave the viewport. */
+  .lab-main { grid-template-rows: minmax(0, 1fr) auto auto auto; }
+  .lab-palette { max-height: 38dvh; }
+  .lab-mentor-wrap { max-height: 42dvh; }
+  .lab-checks-summary { max-height: 12dvh; }
+  .lab-footer { font-size: 11.5px; }
+}
+/* Fullscreen bigger bench: section fills screen, table flexes. */
+.lab-bench-section:fullscreen { background: var(--bg); padding: 6px; }
+.lab-bench-section:fullscreen .lab-bench-card { height: 100%; }
+
+/* Phone chrome diet: table + footer always inside viewport. */
+.lab-main > * { min-height: 0; }
+.lab-bench-section { overflow: hidden; }
+.lab-bench-card { overflow: hidden; }
+.lab-bench-table-wrap { min-height: 0; }
+.lab-empty-overlay { max-height: calc(100% - 16px); overflow-y: auto; }
+@media (max-width: 639px) {
+  .lab-status {
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    display: block; min-height: 18px; -webkit-line-clamp: unset;
+  }
+  .lab-collapsed { display: none; }
+  .lab-legend { display: none; }
+  .bench-tools > h2 { display: none; }
+  .bench-tools { gap: 4px; }
+  .bench-tools > button { padding: 0 10px; font-size: 13px; }
+  .lab-more-tools { margin-top: 4px; }
+  .lab-more-tools > button { font-size: 13px; }
+  .bench-tools > [data-framed] { display: none; }
+  .lab-problem-alert { max-height: 68px; overflow: hidden; padding: 4px 8px; margin-top: 4px; }
+  .lab-problem-alert strong {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; font-size: 13px; line-height: 1.25;
+  }
+  .lab-checks-summary { max-height: 54px; }
+  .lab-serial-strip { max-height: 64px; overflow: hidden; }
+  [data-offline-banner="true"] { max-height: 92px; overflow-y: auto; padding: 6px 10px; font-size: 13px; }
+}
+@media (max-width: 639px) {
+  /* Checks summary duplicates header Checks + alert on phone: remove
+     its chrome so the bench table gets the height (lane5 budget). */
+  .lab-checks-summary { display: none; }
+}
+.lab-checks-summary { max-height: 64px; }
+
+/* ===== Footer slim + bench biggest (2026-12-20) =====
+   Proportion law: bench is the main usage area (>=70% viewport height
+   target); footer is ONE slim bar <=44px; full ecosystem content only
+   in a closed-by-default overlay drawer that never resizes the bench.
+   Shell = 100dvh, body never scrolls, nothing below the shell. */
+html, body { height: 100%; overflow: hidden; }
+.lab-page-scroll { height: 100dvh; overflow-y: auto; overscroll-behavior: contain; }
+.lab-page-scroll > .lab-footer { position: sticky; bottom: 0; z-index: 40; }
+/* flex column (header auto / main 1fr / footer auto) — banner-safe */
+.lab-shell > .lab-top { position: relative; }
+.lab-footer {
+  position: relative; flex: none; padding: 0;
+  background: var(--bg); border-top: 1px solid var(--border);
+}
+.lab-footer-bar {
+  display: flex; align-items: center; gap: 8px;
+  height: calc(44px + env(safe-area-inset-bottom, 0px));
+  padding: 0 6px env(safe-area-inset-bottom, 0px) 12px;
+  font-size: 12px; line-height: 1.25; font-weight: 600; color: var(--dim);
+}
+.lab-footer-line {
+  flex: 1 1 auto; min-width: 0; text-align: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lab-footer-line a { color: var(--navy); font-weight: 700; }
+.lab-footer-toggle {
+  flex: none; height: 44px; min-height: 44px; padding: 0 12px;
+  border-radius: 9999px; font-size: 12.5px; font-weight: 800;
+  color: #fffff0; background: var(--navy2); white-space: nowrap;
+}
+.lab-footer-backdrop { position: fixed; inset: 0; z-index: 45; background: transparent; }
+.lab-footer-drawer {
+  position: absolute; left: 0; right: 0; bottom: 100%; z-index: 46;
+  max-height: min(320px, 45dvh); overflow-y: auto;
+  overscroll-behavior: contain; border-top: 3px solid var(--gold);
+  box-shadow: 0 -12px 32px rgba(11, 30, 66, 0.35);
+}
+/* Header diet: rows stay 44px targets, padding/status slim. */
+.lab-bar { padding: 4px 12px 3px; gap: 5px; }
+.lab-crest { width: 38px; height: 38px; }
+.lab-status { min-height: 15px; font-size: 12px; line-height: 1.25; }
+@media (max-width: 639px) {
+  .lab-bar { padding: 4px 6px 3px; }
+  .lab-crest { width: 34px; height: 34px; }
+  .lab-footer-bar { padding-left: 8px; font-size: 11.5px; }
+  .lab-footer-toggle { padding: 0 10px; }
+  .bench-tools > button { padding: 0 8px; font-size: 12.5px; }
+}
+/* Checks summary: one slim line; full detail lives in Checks panel. */
+.lab-checks-summary {
+  display: flex; align-items: center; gap: 8px;
+  height: 38px; max-height: 38px; overflow: hidden; white-space: nowrap;
+}
+.lab-checks-summary > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lab-checks-summary ul { display: none; }
+.lab-checks-summary p { margin: 0; }
+@media (max-width: 639px) { .lab-checks-summary { display: none; } }
+
+/* Bench-max pass 2: collapsed pills overlay (no height cost), slim
+   banner/alert, phone footer wraps full line inside 44px, status
+   toast above footer, single-row header on wide desktop. */
+.lab-main { position: relative; }
+@media (min-width: 1024px) {
+  .lab-collapsed {
+    position: absolute; right: 14px; bottom: 8px; z-index: 30;
+    flex-wrap: nowrap;
+  }
+  .lab-collapsed button { min-height: 44px; }
+}
+@media (max-width: 1023px) { .lab-collapsed { display: none; } }
+.lab-offline { max-height: 52px; }
+.lab-offline button { flex: none; }
+.lab-problem-alert { height: 46px; max-height: 46px; }
+.lab-problem-alert button { flex: none; }
+@media (max-width: 639px) {
+  .lab-footer-line {
+    white-space: normal; overflow: visible; text-overflow: clip;
+    text-align: left; font-size: 11px; line-height: 1.3;
+  }
+  .lab-footer-toggle { padding: 0 8px; }
+  .lab-problem-alert { height: 46px; }
+  .lab-problem-alert strong { -webkit-line-clamp: 1; font-size: 12.5px; }
+}
+/* Status: floating pill above footer — zero layout height, always
+   visible beside the bench, never blocks taps. */
+.lab-shell { position: relative; }
+.lab-status {
+  position: absolute; left: 10px; bottom: 52px; z-index: 35;
+  flex: none; max-width: min(560px, 72vw); min-height: 0;
+  padding: 5px 12px; border-radius: 9999px; pointer-events: none;
+  background: rgba(255, 255, 255, 0.94); border: 1px solid var(--border);
+  box-shadow: 0 4px 14px rgba(11, 30, 66, 0.14);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+@media (max-width: 639px) {
+  .lab-status { max-width: calc(100vw - 20px); bottom: 50px; }
+}
+/* Wide desktop: brand + nav + toolbar in ONE idle row. */
+@media (min-width: 1400px) {
+  .lab-bar { flex-wrap: nowrap; gap: 5px; }
+  .lab-break { display: none; }
+  .lab-subtitle { display: none; }
+  .lab-title { font-size: 17px; }
+  .lab-bar .lab-btn { padding: 0 9px; font-size: 12.5px; min-width: 0; }
+  .lab-bar .lab-run { min-width: 78px; padding: 0 12px; font-size: 13.5px; }
+  .lab-bar .lab-sound, .lab-bar .lab-new, .lab-bar .lab-3d,
+  .lab-bar .lab-checks, .lab-bar .lab-save { min-width: 0; }
+  .lab-bar .lab-projects { margin-left: 6px; }
+  .lab-speed > span { display: none; }
+  .lab-speed-select { width: 60px; }
+  .lab-hide-phone { display: none; }
+}
+.lab-shell > .lab-top { position: static; }
+/* Drawer links cream on navy (old .lab-footer a navy rule); shell uses
+   svh so footer+status stay inside the visible phone viewport. */
+.lab-footer-drawer a { color: #fffff0; }
+.lab-shell { height: 100svh; max-height: 100svh; }
+.lab-page-scroll { height: 100svh; }
+.lab-footer-drawer { max-height: min(320px, 45svh); }
+
+/* ===== Bench biggest close-out (2026-12-20) =====
+   Height budget (CSS px, normal online state, lesson with one live
+   control; alert / serial / offline / checks are overlays = 0 rows):
+   1440x900: header 51 + main pad 4 + card pad 8 + bench tools 44
+     + live 56 + footer 44 = 207 chrome -> table 693 (77%)
+   1280x720: same 207 -> table 513 (71%)
+   1024x768: same 207 -> table 561 (73%)
+   390x844:  header 99 (title merged into toolbar row 1) + main 4
+     + card 8 + bench tools 44 + live 56 + footer 44 = 255
+     -> table 589 (70%)
+   Offline banner, problem alert, serial strip, wiring hint, wire
+   controls and the ecosystem drawer are overlays: opening any of
+   them changes bench height by 0px. */
+.lab-show-phone { display: none; }
+@media (max-width: 1439px) { .lab-hide-medium { display: none; } }
+
+/* Banners float over the top of the bench, never a layout row. */
+.lab-banner-overlay {
+  position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+  z-index: 60; width: min(840px, calc(100% - 16px));
+  border-radius: 9999px; box-shadow: 0 10px 28px rgba(11, 30, 66, 0.28);
+}
+.lab-banner-overlay > span {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lab-banner-overlay > button { flex: none; padding-left: 12px; padding-right: 12px; }
+
+/* Problem alert: one-line overlay at the top of the table. */
+.lab-problem-alert {
+  position: absolute; top: 8px; left: 8px; right: 8px; z-index: 30;
+  height: 44px; max-height: 44px; margin: 0;
+  background: rgba(253, 240, 240, 0.97);
+  box-shadow: 0 6px 18px rgba(122, 30, 43, 0.22);
+}
+.lab-wiring-hint {
+  position: absolute; left: 50%; bottom: 56px; transform: translateX(-50%);
+  z-index: 25; max-width: calc(100% - 16px); text-align: center;
+  border-radius: 9999px; background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 6px 18px rgba(11, 30, 66, 0.2);
+}
+
+/* Serial strip overlays the table bottom-right, slim. */
+.lab-serial-strip {
+  position: absolute; right: 8px; bottom: 8px; z-index: 20;
+  width: min(360px, 42%); margin: 0; padding: 6px 10px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+.lab-legend { max-width: 30%; }
+.lab-bench-table { margin-top: 0; }
+
+/* Live controls: one slim reserved row (sliders/switches stay
+   tappable, never covered). Right padding reserves the Serial
+   state pill overlay on desktop so nothing overlaps it. */
+.lab-live-controls {
+  margin-top: 4px; padding: 6px 10px; gap: 4px 16px; max-height: none;
+}
+.lab-live-controls label { min-width: 180px; }
+@media (min-width: 1024px) {
+  .lab-live-controls { padding-right: 200px; }
+  .lab-collapsed { bottom: 10px; right: 14px; }
+}
+
+/* Checks summary strip removed as a row: the legend pill on the
+   table + header Checks + Checks panel carry it. Teacher detailed
+   checks float as a scrollable overlay panel instead. */
+.lab-checks-detailed {
+  position: absolute; left: 8px; bottom: 8px; z-index: 30;
+  width: min(440px, calc(100% - 16px)); height: auto; max-height: 55%;
+  overflow-y: auto; white-space: normal; padding: 8px 12px;
+  box-shadow: 0 10px 28px rgba(11, 30, 66, 0.28);
+}
+.lab-checks-detailed ul { display: block; }
+.lab-wire-controls {
+  position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%);
+  z-index: 30; width: max-content; max-width: calc(100% - 16px);
+  max-height: 45%; overflow-y: auto;
+  box-shadow: 0 10px 28px rgba(11, 30, 66, 0.28);
+}
+
+/* Status pill floats over the table bottom margin, centred between
+   legend (left) and serial (right); never over live controls. */
+.lab-status {
+  left: 50%; transform: translateX(-50%); bottom: 108px;
+  max-width: min(420px, 34vw); text-align: center;
+}
+.lab-main { padding-top: 2px; padding-bottom: 2px; gap: 6px; }
+
+/* Ecosystem drawer: smaller, below-only overlay, bench Δ0. */
+.lab-footer-drawer { max-height: min(260px, 36svh); }
+.lab-footer .lab-footer-drawer a { color: #fffff0; }
+
+/* Desktop/projector header: ONE idle row from 1024px up. Compact
+   padding/type (capped, 44px targets) so brand + all 13 controls
+   fit without scroll or mid-button crop at 1024 / 1280 / 1440. */
+@media (min-width: 1024px) {
+  .lab-break { display: none; }
+  .lab-subtitle { display: none; }
+  .lab-bar { flex-wrap: wrap; gap: 4px; padding: 4px 8px 3px; }
+  .lab-brand { gap: 6px; }
+  .lab-crest { width: 32px; height: 32px; }
+  .lab-title { font-size: 16px; }
+  .lab-bar .lab-btn {
+    padding: 0 6px; font-size: min(var(--lab-fs), 12px); min-width: 0;
+  }
+  .lab-bar .lab-run { min-width: 56px; padding: 0 10px; font-size: 13px; }
+  .lab-bar .lab-projects { margin-left: 4px; }
+  .lab-speed { font-size: 12px; gap: 0; }
+  .lab-speed-select { width: 54px; padding: 0 2px 0 6px; }
+  .lab-new .lab-hide-phone, .lab-3d .lab-hide-phone { display: none; }
+}
+@media (min-width: 1280px) {
+  .lab-bar { gap: 5px; padding: 4px 10px 3px; }
+  .lab-bar .lab-btn { padding: 0 8px; font-size: min(var(--lab-fs), 12.5px); }
+  .lab-title { font-size: 17px; }
+  .lab-crest { width: 34px; height: 34px; }
+}
+@media (min-width: 1600px) {
+  .lab-subtitle { display: block; }
+  .lab-new .lab-hide-phone, .lab-3d .lab-hide-phone { display: inline; }
+  .lab-bar .lab-btn { padding: 0 10px; font-size: min(var(--lab-fs), 13.5px); }
+}
+
+/* Phone/tablet panels float as sheets over the bench (Δ0 height)
+   instead of stealing a grid row from the table. */
+@media (max-width: 1023px) {
+  .lab-palette, .lab-mentor-wrap {
+    position: absolute; left: 6px; right: 6px; bottom: 6px; z-index: 40;
+    max-height: 62svh; overflow-y: auto; border-radius: 16px;
+    box-shadow: 0 16px 40px rgba(11, 30, 66, 0.35);
+    background: var(--surface);
+  }
+  .lab-main { grid-template-rows: minmax(0, 1fr); }
+}
+
+/* Phone header: title merged into toolbar row 1 (crest + two-line
+   name), then one secondary row. 44px targets preserved.
+   Row 1: brand Projects Mentor ⚙ ▶Run ✓Checks
+   Row 2: Reset 🔊 Speed ＋New ＋Parts </>Code 3D Save */
+@media (max-width: 639px) {
+  .lab-show-phone { display: inline; }
+  .lab-bar { gap: 4px; padding: 4px 6px 3px; }
+  .lab-brand { flex: 0 1 92px; order: 1; gap: 5px; }
+  .lab-crest { width: 26px; height: 26px; }
+  .lab-title {
+    font-size: 13px; line-height: 1.08; white-space: normal;
+    overflow: visible; text-overflow: clip;
+  }
+  .lab-subtitle { display: none; }
+  .lab-break-1 { order: 2; }
+  .lab-break-mid { display: none; }
+  .lab-break-2 { order: 5; }
+  .lab-bar .lab-projects { order: 1; flex: 1.15 1 0; margin-left: 0; font-size: 12px; }
+  .lab-bar .lab-mentor { order: 1; flex: 1 1 0; font-size: 12px; }
+  .lab-bar .lab-settings { order: 1; flex: 0.65 1 0; font-size: 15px; }
+  .lab-bar .lab-run { order: 1; flex: 0.9 1 0; min-width: 0; padding: 0 2px; font-size: 13px; }
+  .lab-bar .lab-checks { order: 1; flex: 1.2 1 0; min-width: 0; font-size: 12px; }
+  .lab-bar .lab-reset { order: 3; flex: 1.1 1 0; font-size: 12px; }
+  .lab-bar .lab-sound { order: 3; flex: 0.7 1 0; min-width: 0; font-size: 14px; }
+  .lab-bar .lab-speed { order: 3; flex: 0.8 1 0; min-width: 0; justify-content: center; }
+  .lab-speed-select { width: 36px; padding: 0; text-align: center; }
+  .lab-bar .lab-new { order: 3; flex: 1 1 0; min-width: 0; font-size: 12px; }
+  .lab-bar .lab-parts { order: 3; flex: 1.1 1 0; min-width: 0; font-size: 12px; }
+  .lab-bar .lab-code { order: 3; flex: 1.2 1 0; min-width: 0; font-size: 12px; }
+  .lab-bar .lab-3d { order: 3; flex: 0.7 1 0; min-width: 0; font-size: 12px; }
+  .lab-bar .lab-save { order: 3; flex: 0.9 1 0; min-width: 0; font-size: 12px; }
+  .lab-status { bottom: 110px; max-width: calc(100vw - 20px); }
+  .lab-serial-strip { left: 8px; right: 8px; width: auto; }
+  .lab-live-controls { padding-right: 10px; }
+  .lab-live-controls label { min-width: 160px; }
+  .bench-tools { flex-wrap: nowrap; gap: 4px; }
+  .bench-tools > button { padding: 0 7px; font-size: 12.5px; }
+}
+
+/* Audit fix pass: banner below header (never blocks toolbar),
+   checks strip truly hidden, labels visible on desktop, empty
+   card clear of the alert, status clear of legend/footer. */
+.lab-banner-overlay { top: 152px; }
+@media (min-width: 1024px) { .lab-banner-overlay { top: 104px; } }
+.lab-checks-summary.hidden { display: none !important; }
+.lab-empty-overlay { top: 60px; }
+@media (min-width: 640px) {
+  .lab-settings .lab-hide-phone, .lab-sound .lab-hide-phone,
+  .lab-checks .lab-hide-phone, .bench-tools .lab-hide-phone {
+    display: inline;
+  }
+}
+.lab-legend { max-width: 46%; }
+.lab-status {
+  left: 12px; transform: none; bottom: 118px;
+  max-width: min(400px, 36vw); text-align: left;
+}
+@media (max-width: 639px) {
+  .lab-status {
+    left: 50%; transform: translateX(-50%); bottom: 118px;
+    max-width: calc(100vw - 20px); text-align: center;
+  }
+  .lab-footer-bar { padding-right: 6px; }
+  .lab-footer-toggle { min-width: 44px; }
+}
+
+/* Offline/storage notice: slim reserved row (44px) so it covers
+   nothing. Bench delta while offline: -44px (1440 table 649 with
+   live control, still >630; phone 545/844 = 65%; projector
+   1280x720 table 469 = 65% offline, 513 = 71% online). */
+.lab-banner-overlay {
+  position: static; transform: none; width: auto;
+  margin: 4px 8px 0; height: 44px; flex: none;
+}
+/* Status lives in the bench toolbar row on >=640px (zero extra
+   height, never overlaps legend/serial/live controls); on phone
+   it stays a floating pill above the footer. */
+@media (min-width: 640px) {
+  .lab-status {
+    position: static; transform: none; flex: 1 1 120px; min-width: 0;
+    max-width: none; padding: 0 4px; border: 0; background: transparent;
+    box-shadow: none; text-align: left; font-size: 12px;
+  }
+}
+@media (max-width: 639px) {
+  .lab-footer-line {
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    text-align: left; font-size: 11px;
+  }
+  .lab-footer-toggle {
+    width: 44px; min-width: 44px; height: 44px; padding: 0; flex: none;
+  }
+}
+
+/* Phone title: two clean lines, never mid-word; footer email
+   reachable on the wrapped second line inside the slim bar. */
+@media (max-width: 639px) {
+  .lab-brand { flex: 0 0 102px; }
+  .lab-crest { width: 24px; height: 24px; }
+  .lab-title { font-size: 12.5px; line-height: 1.12; }
+  .lab-title span { display: block; white-space: nowrap; }
+  .lab-footer-line {
+    white-space: normal; overflow: visible; text-overflow: clip;
+    font-size: 11px; line-height: 1.25;
+  }
+  .lab-footer-toggle {
+    height: 44px; min-height: 44px; max-height: 44px;
+    width: 44px; min-width: 44px; max-width: 44px;
+  }
+}
+@media (max-width: 639px) {
+  /* Status pill clears tall live-control rows (Solar switch+slider). */
+  .lab-bench-card:has(.lab-live-controls) .lab-status { bottom: 196px; }
+}
+
+/* ===== Premium production chrome (2026-12-20) =====
+   Calm hierarchy: white header, quiet ghost buttons (10px radius),
+   Run is the only black pill, status wraps (never ellipsis-cut),
+   secondary actions in More menus with full labels, compact
+   palette rows, clean empty bench, footer toggle never cut. */
+.lab-top { background: #ffffff; border-bottom: 1px solid var(--border); box-shadow: none; }
+.lab-bar .lab-btn { border-radius: 10px; }
+.lab-bar .lab-run { border-radius: 9999px; }
+.lab-title { letter-spacing: -0.01em; }
+.lab-bench-card { border-radius: 14px; box-shadow: none; }
+.bench-tools > button, .bench-tools .lab-bench-more-wrap > button {
+  padding: 0 10px; font-size: 13px; white-space: nowrap; flex: none; max-width: 100%;
+}
+.lab-status {
+  position: static; transform: none; flex: 1 1 160px; min-width: 120px;
+  max-width: none; padding: 0 2px; border: 0; background: transparent;
+  box-shadow: none; text-align: left; font-size: 12px; line-height: 1.35;
+  white-space: normal; overflow: visible; text-overflow: clip;
+  color: var(--dim); font-weight: 600;
+}
+.lab-text-action {
+  min-height: 44px; padding: 0 6px; font-size: 12px; font-weight: 700;
+  color: var(--navy); background: transparent; border: 0; white-space: nowrap;
+}
+.lab-text-action:hover { text-decoration: underline; text-underline-offset: 3px; }
+.lab-tile { min-height: 92px; }
+.lab-menu-backdrop { position: fixed; inset: 0; z-index: 55; background: transparent; }
+.lab-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 56;
+  display: flex; flex-direction: column; gap: 2px; width: 248px;
+  padding: 6px; border-radius: 12px; background: #ffffff;
+  border: 1px solid var(--border); box-shadow: 0 16px 40px rgba(11, 30, 66, 0.22);
+}
+.lab-menu-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 44px; padding: 0 12px; border-radius: 8px; text-align: left;
+  font-size: 14px; font-weight: 600; color: #26221a; background: transparent; border: 0;
+  white-space: normal;
+}
+.lab-menu-item:hover { background: var(--surface2); color: var(--navy); }
+.lab-header-more-wrap, .lab-bench-more-wrap { position: relative; flex: none; }
+.lab-header-more { display: none; }
+.lab-footer-toggle {
+  min-width: 132px; border-radius: 9999px; padding: 0 16px;
+  font-size: 13px; text-align: center;
+}
+.lab-footer-bar { gap: 10px; padding-right: 8px; }
+.lab-empty-overlay { box-shadow: 0 12px 32px rgba(11, 30, 66, 0.12); }
+.lab-problem-alert { border-width: 1px; border-radius: 10px; }
+.lab-palette { height: 100%; }
+@media (max-width: 639px) {
+  /* Phone: ONE header row (brand, Projects, Mentor, Run, More);
+     secondary tools live in the More menu with full labels. */
+  .lab-head-secondary { display: none !important; }
+  .lab-header-more { display: inline-flex; order: 1; flex: 0.9 1 0; font-size: 12.5px; }
+  .lab-bar .lab-run { min-width: 0; }
+  .lab-menu { width: min(264px, calc(100vw - 16px)); }
+  .lab-status {
+    position: absolute; left: 50%; transform: translateX(-50%);
+    bottom: 54px; z-index: 35; width: max-content;
+    max-width: calc(100vw - 20px); padding: 5px 12px; border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.96); border: 1px solid var(--border);
+    box-shadow: 0 4px 14px rgba(11, 30, 66, 0.14); text-align: center;
+    pointer-events: none;
+  }
+  .lab-bench-card:has(.lab-live-controls) .lab-status { bottom: 150px; }
+  .lab-footer-toggle { width: auto; min-width: 118px; max-width: none; padding: 0 12px; }
+  .lab-footer-line { font-size: 11px; }
+  .bench-tools > h2 { display: block; max-width: 96px; font-size: 14px; }
+}
+
+/* Premium pass 2: header hierarchy at every width — primary actions
+   visible, secondary tools in More; empty card centred in table. */
+.lab-head-secondary { display: none !important; }
+.lab-header-more { display: inline-flex; }
+.lab-header-more-wrap { order: 3; }
+.lab-empty-overlay { top: 50%; }
+.lab-footer-bar { height: 44px; overflow: hidden; }
+@media (max-width: 639px) {
+  .lab-header-more-wrap { order: 1; flex: 0.9 1 0; }
+  .lab-header-more { width: 100%; justify-content: center; }
+  .lab-empty-overlay { top: 42%; }
+  .lab-footer-bar { height: 44px; }
+  .lab-footer-line { line-height: 1.25; }
+}
+.lab-menu-phone-only { display: none; }
+@media (max-width: 639px) {
+  .lab-bar .lab-parts, .lab-bar .lab-code, .lab-bar .lab-checks, .lab-bar .lab-save { display: none !important; }
+  .lab-menu-phone-only { display: flex; }
+}
+.lab-footer-bar { height: auto; min-height: 44px; overflow: visible; align-items: center; }
+@media (max-width: 639px) {
+  .lab-footer-extra { display: none; }
+  .lab-footer-bar { min-height: 44px; }
+}
+.bench-tools > span[aria-label^="Zoom"] { white-space: nowrap; flex: none; }
+@media (max-width: 639px) { .bench-tools > h2 { font-size: 13px; max-width: 72px; } }
+
+/* ===== Premium production design system (2026-12-20) =====
+   Professional software chrome in KRIYAAVID brand colours:
+   deep-navy header + slim navy footer bookends, gold Run action,
+   clean white bench with fine dot grid, quiet slate ghost tools,
+   soft layered shadows, one radius/shadow language everywhere.
+   Visual layer only — layout, heights, orders and every control
+   contract above are untouched. */
+:root {
+  --bg: #e9edf3;
+  --surface: #ffffff;
+  --surface2: #f6f2e9;
+  --text: #151a23;
+  --dim: #57627a;
+  --border: #dde3ec;
+  --accent: #102a5c;
+  --gold-bright: #e6bc3f;
+  --shadow-card: 0 10px 30px rgba(10, 28, 64, 0.10), 0 2px 6px rgba(10, 28, 64, 0.06);
+  --shadow-pop: 0 18px 44px rgba(10, 28, 64, 0.24), 0 4px 12px rgba(10, 28, 64, 0.12);
+}
+body {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  letter-spacing: -0.005em;
+}
+::selection { background: var(--gold-soft); color: var(--navy2); }
+.lab-shell {
+  background: linear-gradient(180deg, #eef1f6 0%, #e7ecf3 100%);
+}
+.lab-page-scroll { background: linear-gradient(180deg, #eef1f6, #e7ecf3); }
+:focus-visible {
+  outline: 3px solid var(--navy);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px var(--gold-soft);
+}
+::-webkit-scrollbar-thumb { background: #b3bfd2; }
+.panel-scroll { scrollbar-color: #b3bfd2 transparent; }
+.panel-scroll::-webkit-scrollbar-thumb { background: #b3bfd2; }
+
+/* --- Header: deep navy bar, gold rule, glass tools, gold Run --- */
+.lab-top {
+  background: linear-gradient(180deg, #122e63 0%, var(--navy2) 100%);
+  border-bottom: 2px solid var(--gold);
+  box-shadow: 0 6px 20px rgba(10, 28, 64, 0.28);
+}
+.lab-crest {
+  background: #ffffff;
+  box-shadow: 0 0 0 2px var(--gold), 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+.lab-top .lab-title { color: #ffffff; font-weight: 800; }
+.lab-top .lab-title span:first-child { color: #ffffff; }
+.lab-top .lab-title span:last-child { color: var(--gold-bright); }
+.lab-top .lab-subtitle { color: rgba(255, 255, 255, 0.62); font-weight: 600; }
+.lab-top .lab-btn {
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  font-weight: 650;
+  transition: background 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+.lab-top .lab-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.45);
+  color: #ffffff;
+}
+.lab-top .lab-btn:active { transform: scale(0.97); }
+.lab-top .lab-projects {
+  background: rgba(230, 188, 63, 0.16);
+  border-color: rgba(230, 188, 63, 0.55);
+  color: #ffe9a8;
+}
+.lab-top .lab-projects:hover { background: rgba(230, 188, 63, 0.28); color: #fff3cf; }
+.lab-top .lab-run {
+  background: linear-gradient(180deg, #f0c94e 0%, var(--gold) 100%);
+  border: 1px solid #a8841c;
+  color: var(--navy2);
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  box-shadow: 0 4px 14px rgba(201, 162, 39, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+.lab-top .lab-run:hover {
+  background: linear-gradient(180deg, #f7d66b 0%, #d9b02e 100%);
+  color: var(--navy2);
+}
+.lab-top .lab-run[aria-label="Stop simulation"] {
+  background: linear-gradient(180deg, #9c2b3d 0%, var(--burgundy) 100%);
+  border-color: #5d1420;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(122, 30, 43, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+.lab-top .lab-run[aria-label="Stop simulation"]:hover { color: #ffffff; }
+.lab-menu { border-radius: 14px; box-shadow: var(--shadow-pop); border-color: var(--border); }
+.lab-menu-item { border-radius: 9px; }
+.lab-menu-item:hover { background: #eef2f9; color: var(--navy); }
+
+/* --- Bench card + table: white work surface, fine grid --- */
+.lab-bench-section { background: transparent; }
+.lab-bench-card {
+  border-radius: 16px;
+  border-color: #d3dae6;
+  box-shadow: var(--shadow-card);
+  padding: 6px;
+}
+.lab-bench-table {
+  border-radius: 12px;
+  border-color: #dbe1ec;
+  box-shadow: inset 0 1px 4px rgba(10, 28, 64, 0.07);
+}
+.bench-tools > h2 { letter-spacing: -0.01em; }
+.bench-tools > button, .bench-tools .lab-bench-more-wrap > button {
+  background: #eef1f6;
+  border-color: transparent;
+  color: #1d2534;
+  font-weight: 650;
+  transition: background 140ms ease, transform 100ms ease;
+}
+.bench-tools > button:hover:not(:disabled),
+.bench-tools .lab-bench-more-wrap > button:hover { background: #e0e7f2; color: var(--navy); }
+.bench-tools > button:active:not(:disabled) { transform: scale(0.96); }
+.bench-tools > button:disabled { background: #f4f6fa; color: #9aa5b8; opacity: 1; }
+.bench-tools > span[aria-label^="Zoom"] {
+  background: #eef1f6; border-radius: 9999px; padding: 4px 10px;
+  font-variant-numeric: tabular-nums; color: var(--navy);
+}
+.lab-status { color: var(--dim); }
+.lab-legend {
+  border-radius: 12px;
+  border-color: #dbe1ec;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 6px 18px rgba(10, 28, 64, 0.14);
+  font-size: 11.5px; font-weight: 600; color: #39445a;
+}
+.lab-serial-strip { border-radius: 12px; box-shadow: var(--shadow-pop); }
+.lab-live-controls {
+  background: #f7f9fc; border: 1px solid #e2e8f1; border-radius: 12px;
+}
+.lab-problem-alert { border-radius: 12px; box-shadow: 0 8px 22px rgba(122, 30, 43, 0.2); }
+.lab-wiring-hint, .lab-wire-controls, .lab-checks-detailed {
+  border-radius: 14px; box-shadow: var(--shadow-pop);
+}
+.lab-collapsed button { box-shadow: 0 6px 18px rgba(10, 28, 64, 0.16); border-radius: 9999px; }
+
+/* --- Empty bench: premium welcome card --- */
+.lab-empty-overlay {
+  border-radius: 18px;
+  border: 1px solid #dbe1ec;
+  border-top: 3px solid var(--gold);
+  box-shadow: var(--shadow-pop);
+  padding: 22px 24px 20px;
+}
+.lab-empty-crest {
+  width: 52px; height: 52px; margin: 0 auto 8px; display: block;
+  border-radius: 9999px; background: #fff;
+  box-shadow: 0 0 0 2px var(--gold), 0 4px 12px rgba(10, 28, 64, 0.18);
+}
+.lab-empty-steps {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  margin-top: 12px; font-size: 12px; font-weight: 700; color: var(--dim);
+  flex-wrap: wrap;
+}
+.lab-empty-steps b {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 9999px; flex: none;
+  background: var(--navy); color: #fff; font-size: 11px;
+}
+.lab-empty-steps .lab-empty-arrow { color: var(--gold); font-weight: 800; }
+
+/* --- Palette: refined component library --- */
+.lab-palette > div {
+  border-radius: 16px; border-color: #d3dae6; box-shadow: var(--shadow-card);
+}
+.lab-palette input[type="search"] {
+  background: #f0f3f8; border-color: transparent; border-radius: 11px;
+}
+.lab-palette input[type="search"]:focus {
+  background: #ffffff; border-color: var(--navy);
+  outline: none; box-shadow: 0 0 0 3px var(--gold-soft);
+}
+.lab-palette h3 > button { border-radius: 9px; letter-spacing: 0.06em; }
+.lab-palette h3 > button:hover { background: #eef2f9; }
+.lab-tile {
+  border-color: #e2e8f1; border-radius: 13px;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+.lab-tile:hover {
+  border-color: rgba(16, 42, 92, 0.45);
+  box-shadow: 0 8px 20px rgba(10, 28, 64, 0.13);
+  transform: translateY(-1px);
+}
+.lab-tile select {
+  background: #f4f6fa; border-color: #dde3ec; border-radius: 9px; font-weight: 600;
+}
+.lab-tile > div:last-child { border-left-color: #e8edf4; background: #fafbfe; }
+.lab-tile > div:last-child button:hover { background: var(--gold-soft); }
+.lab-palette select:not(.tile-variant-select) {
+  background: #f4f6fa; border-color: #dde3ec; border-radius: 11px;
+}
+.lab-text-action { color: var(--navy); border-radius: 8px; }
+.lab-text-action:hover { background: #eef2f9; text-decoration: none; }
+
+/* --- Banners: soft amber notice, never a layout thief --- */
+.lab-banner-overlay {
+  border: 1px solid #e8cf8a; border-bottom: 1px solid #e8cf8a;
+  border-radius: 12px; background: #fff8e1;
+  box-shadow: 0 6px 18px rgba(122, 82, 0, 0.14);
+  margin: 6px 8px 0; font-size: 13px;
+}
+.lab-banner-overlay button { border-radius: 9px; }
+
+/* --- Footer: slim navy bookend, gold Ecosystem toggle --- */
+.lab-footer { background: var(--navy2); border-top: 2px solid var(--gold); }
+.lab-footer-bar { color: rgba(255, 255, 255, 0.72); }
+.lab-footer-line a { color: var(--gold-soft); }
+.lab-footer-line a:hover { color: #ffffff; }
+.lab-footer-toggle {
+  background: linear-gradient(180deg, #f0c94e 0%, var(--gold) 100%);
+  color: var(--navy2); border: 1px solid #a8841c;
+  box-shadow: 0 3px 10px rgba(201, 162, 39, 0.4);
+  transition: filter 140ms ease, transform 100ms ease;
+}
+.lab-footer-toggle:hover { filter: brightness(1.07); }
+.lab-footer-toggle:active { transform: scale(0.97); }
+.lab-footer-drawer { box-shadow: 0 -18px 44px rgba(10, 28, 64, 0.45); }
+
+/* --- Phone: same premium chrome, compact --- */
+@media (max-width: 639px) {
+  .lab-empty-overlay { padding: 16px 16px 14px; }
+  .lab-empty-crest { width: 42px; height: 42px; }
+  .lab-footer-line {
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    text-align: left; font-size: 11px; line-height: 1.3;
+  }
+  .lab-footer-toggle { min-width: 108px; padding: 0 12px; font-size: 12.5px; }
+  .bench-tools > h2 { max-width: 84px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lab-tile:hover, .lab-top .lab-btn:active, .bench-tools > button:active,
+  .lab-footer-toggle:active { transform: none; }
+}
+
+/* Premium phone polish: bench title never truncates mid-word (it
+   stays for screen readers; name also shows in Mentor/Projects),
+   offline notice wraps fully, empty-state steps stay on one line. */
+@media (max-width: 639px) {
+  .bench-tools > h2 {
+    position: absolute; width: 1px; height: 1px; max-width: 1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .lab-banner-overlay { height: auto; min-height: 44px; max-height: 76px; }
+  .lab-banner-overlay > span {
+    white-space: normal; overflow: visible; text-overflow: clip;
+    font-size: 12px; line-height: 1.3;
+  }
+  .lab-empty-steps { flex-wrap: nowrap; gap: 4px; font-size: 11px; white-space: nowrap; }
+  .lab-empty-steps b { width: 18px; height: 18px; font-size: 10px; }
+}
+
+/* ===== Premium production design v2 (2026-12-20) =====
+   A precision-instrument finish over the working simulator:
+   balanced navy command bar, quiet slate workspace, framed bench,
+   refined component library, navy Projects library, and one
+   shadow/radius language across Mentor, tools and dialogs.
+   Visual layer only: no control, label, order or height contract
+   above is changed. */
+:root {
+  --ink-900: #0a1730;
+  --ink-700: #24324d;
+  --slate-100: #eef2f8;
+  --slate-200: #dbe3ef;
+  --slate-300: #c3cfe0;
+  --shadow-soft: 0 14px 36px rgba(10, 28, 64, 0.11), 0 3px 9px rgba(10, 28, 64, 0.07);
+  --shadow-lift: 0 20px 46px rgba(10, 28, 64, 0.17), 0 5px 14px rgba(10, 28, 64, 0.09);
+}
+
+/* Workspace backdrop: calm slate with a faint engineering grid. */
+.lab-shell,
+.lab-page-scroll {
+  background:
+    linear-gradient(rgba(16, 42, 92, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(16, 42, 92, 0.035) 1px, transparent 1px),
+    linear-gradient(180deg, #edf1f7 0%, #e4eaf2 100%);
+  background-size: 28px 28px, 28px 28px, 100% 100%;
+}
+.lab-main { gap: 8px; }
+
+/* Command bar: brand left, tools right on wide screens; active
+   panels read as selected, Run remains the single gold action. */
+.lab-top {
+  background:
+    linear-gradient(90deg, rgba(201, 162, 39, 0.14), transparent 34%),
+    linear-gradient(180deg, #14336b 0%, #0a1e42 100%);
+  box-shadow: 0 10px 28px rgba(10, 28, 64, 0.3);
+}
+.lab-bar { max-width: 1920px; }
+.lab-brand { padding-right: 4px; }
+.lab-crest { box-shadow: 0 0 0 2px var(--gold), 0 4px 12px rgba(0, 0, 0, 0.38); }
+.lab-top .lab-btn {
+  border-radius: 11px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+.lab-top .lab-btn[aria-pressed="true"],
+.lab-top .lab-btn[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(230, 188, 63, 0.78);
+  color: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(230, 188, 63, 0.28), 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+.lab-top .lab-run {
+  min-width: 92px;
+  box-shadow: 0 7px 18px rgba(201, 162, 39, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.62);
+}
+@media (min-width: 1280px) {
+  .lab-bar .lab-projects { margin-left: auto; }
+  .lab-bar { padding-left: 14px; padding-right: 14px; }
+}
+.lab-menu {
+  padding: 7px;
+  border-radius: 15px;
+  box-shadow: var(--shadow-lift);
+}
+.lab-menu-item { min-height: 46px; border-radius: 10px; font-weight: 650; }
+.lab-menu-item:hover { background: var(--slate-100); }
+
+/* Bench: the hero surface, framed like a precision instrument. */
+.lab-bench-card {
+  border: 1px solid #cbd6e6;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #ffffff 0%, #fbfcfe 100%);
+  box-shadow: var(--shadow-soft), inset 0 1px 0 #ffffff;
+  padding: 7px;
+}
+.bench-tools {
+  min-height: 48px;
+  padding: 2px 3px 6px;
+  border-bottom: 1px solid #e6ebf3;
+}
+.bench-tools > h2 {
+  position: relative;
+  padding-left: 12px;
+  color: var(--ink-900);
+  font-size: 17px;
+  letter-spacing: -0.02em;
+}
+.bench-tools > h2::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 4px;
+  height: 22px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--gold-bright), var(--gold));
+  transform: translateY(-50%);
+}
+.bench-tools > button,
+.bench-tools .lab-bench-more-wrap > button {
+  border: 1px solid #d8e0ec;
+  border-radius: 11px;
+  background: #f4f7fb;
+  box-shadow: inset 0 1px 0 #ffffff;
+}
+.bench-tools > button:hover:not(:disabled),
+.bench-tools .lab-bench-more-wrap > button:hover {
+  border-color: #b9c7dc;
+  background: #e8eef7;
+}
+.bench-tools > span[aria-label^="Zoom"] {
+  border: 1px solid #d8e0ec;
+  background: #ffffff;
+  font-weight: 800;
+}
+.lab-bench-table {
+  border: 1px solid #d5deeb;
+  border-radius: 14px;
+  box-shadow: inset 0 2px 10px rgba(10, 28, 64, 0.08), inset 0 0 0 1px rgba(255, 255, 255, 0.72);
+}
+.lab-legend {
+  border-radius: 13px;
+  box-shadow: 0 10px 26px rgba(10, 28, 64, 0.16);
+}
+.lab-live-controls {
+  border-color: #dbe3ef;
+  background: linear-gradient(180deg, #fbfcfe, #f2f6fb);
+  box-shadow: inset 0 1px 0 #ffffff;
+}
+.lab-problem-alert {
+  border-radius: 13px;
+  backdrop-filter: blur(8px);
+}
+@media (min-width: 640px) {
+  .bench-tools .lab-status {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    padding: 5px 12px;
+    border: 1px solid #e0e7f1;
+    border-radius: 999px;
+    background: #f5f8fc;
+    color: #46536b;
+    font-size: 11.5px;
+    line-height: 1.3;
+    font-weight: 650;
+  }
+}
+
+/* Empty bench: composed welcome, not a floating notice. */
+.lab-empty-overlay {
+  overflow: hidden;
+  border-color: #cfdaea;
+  border-top: 0;
+  border-radius: 20px;
+  background:
+    linear-gradient(180deg, rgba(255, 233, 168, 0.28), transparent 42%),
+    #ffffff;
+  box-shadow: var(--shadow-lift);
+}
+.lab-empty-overlay::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  background: linear-gradient(90deg, var(--navy), var(--gold), var(--burgundy));
+}
+.lab-empty-overlay strong { color: var(--ink-900); letter-spacing: -0.025em; }
+.lab-empty-steps {
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  padding: 6px 10px;
+  border: 1px solid #e2e8f1;
+  border-radius: 999px;
+  background: #f7f9fc;
+}
+.lab-empty-overlay button { border-radius: 11px; box-shadow: 0 6px 16px rgba(10, 28, 64, 0.14); }
+
+/* Component library: clear hierarchy and tactile part tiles. */
+.lab-palette-card {
+  border-color: #cbd6e6;
+  border-radius: 18px;
+  background: linear-gradient(180deg, #ffffff, #fbfcfe);
+  box-shadow: var(--shadow-soft);
+  padding: 12px;
+}
+.lab-palette-head { min-height: 44px; }
+#palette-heading {
+  color: var(--ink-900);
+  font-size: 17px;
+  letter-spacing: -0.02em;
+}
+.lab-palette-head .lab-text-action {
+  border-radius: 9px;
+  color: #52627d;
+  font-weight: 750;
+}
+.lab-palette-head .lab-text-action:hover { background: var(--slate-100); color: var(--navy); }
+.lab-palette input[type="search"] {
+  min-height: 46px;
+  padding-left: 38px;
+  border: 1px solid #dbe3ef;
+  border-radius: 12px;
+  background-color: #f4f7fb;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%2357627a' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.8-3.8'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: 12px center;
+  box-shadow: inset 0 1px 3px rgba(10, 28, 64, 0.05);
+}
+.lab-palette h3 > button {
+  min-height: 42px;
+  border-radius: 10px;
+  color: #31415f;
+  font-size: 11.5px;
+  letter-spacing: 0.09em;
+}
+.lab-palette h3 > button:hover { background: var(--slate-100); }
+.lab-tile {
+  border-color: #dde5f0;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #ffffff, #fbfcfe);
+  box-shadow: 0 2px 7px rgba(10, 28, 64, 0.045);
+}
+.lab-tile:hover {
+  border-color: #aebfd8;
+  box-shadow: 0 10px 24px rgba(10, 28, 64, 0.12);
+}
+.lab-tile:focus-within {
+  border-color: var(--navy);
+  box-shadow: 0 0 0 3px var(--gold-soft), 0 10px 24px rgba(10, 28, 64, 0.12);
+}
+.lab-tile-art {
+  width: 54px;
+  padding: 3px;
+  border: 1px solid #e1e8f2;
+  border-radius: 11px;
+  background: linear-gradient(180deg, #f7f9fc, #edf2f8);
+}
+.lab-tile-art > svg { width: 100%; height: 44px; border-radius: 8px; }
+.lab-tile select {
+  min-height: 44px;
+  border-color: #dbe3ef;
+  border-radius: 10px;
+  background: #f4f7fb;
+  color: #24324d;
+}
+.lab-tile > div:last-child {
+  border-left-color: #e3eaf3;
+  background: #f7f9fc;
+}
+.lab-tile > div:last-child button { color: #31415f; }
+.lab-tile > div:last-child button:hover { background: #fff3cf; color: var(--navy2); }
+
+/* Selected-part card and overlays share the premium sheet language. */
+.lab-part-card {
+  border: 1px solid #d7c27a;
+  border-top: 4px solid var(--gold);
+  border-radius: 17px;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: var(--shadow-lift);
+  backdrop-filter: blur(10px);
+  padding: 12px;
+}
+.lab-part-card button { border-radius: 10px; }
+.lab-serial-strip,
+.lab-wire-controls,
+.lab-checks-detailed,
+.lab-wiring-hint {
+  border-radius: 15px;
+  box-shadow: var(--shadow-lift);
+}
+
+/* Mentor and tools: docked professional panels. */
+.lab-mentor-panel {
+  border: 1px solid #c9a94f;
+  border-radius: 18px;
+  box-shadow: var(--shadow-soft);
+}
+.lab-mentor-head {
+  background:
+    linear-gradient(90deg, rgba(201, 162, 39, 0.28), transparent 42%),
+    linear-gradient(180deg, #1b3a75, #0b1e42);
+  border-bottom: 2px solid var(--gold);
+  padding: 10px 12px;
+}
+#tools-panel[data-premium-panel="true"] {
+  border-color: #cbd6e6;
+  box-shadow: var(--shadow-soft);
+}
+#tools-panel [role="tab"] { border-radius: 10px; }
+#tools-panel [role="tab"][aria-selected="true"] {
+  box-shadow: 0 6px 15px rgba(10, 28, 64, 0.2), inset 0 -2px 0 var(--gold);
+}
+#tools-panel textarea,
+#tools-panel pre { letter-spacing: 0; }
+
+/* Projects library: navy command header and catalogue cards. */
+.lab-projects-page { padding-bottom: 0; }
+.lab-projects-head {
+  top: 8px;
+  margin-inline: 0;
+  padding: 14px 16px 12px;
+  border: 1px solid rgba(230, 188, 63, 0.45);
+  border-radius: 18px;
+  background:
+    linear-gradient(90deg, rgba(201, 162, 39, 0.18), transparent 38%),
+    linear-gradient(180deg, #14336b, var(--navy2));
+  box-shadow: 0 16px 38px rgba(10, 28, 64, 0.28);
+}
+.lab-projects-head h2 {
+  color: #ffffff;
+  font-size: 26px;
+  letter-spacing: -0.03em;
+}
+.lab-projects-head h2::after {
+  content: "BUILD THE FUTURE · Std 3–12";
+  display: block;
+  margin-top: 2px;
+  color: var(--gold-soft);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+.lab-projects-head button {
+  border-radius: 11px;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+.lab-projects-head button:active { transform: scale(0.98); }
+.lab-projects-head button[aria-label="Back to bench, close Projects"],
+.lab-projects-head button[aria-pressed="true"] {
+  border: 1px solid #a8841c;
+  background: linear-gradient(180deg, #f0c94e, var(--gold));
+  color: var(--navy2);
+  box-shadow: 0 7px 18px rgba(201, 162, 39, 0.34);
+}
+.lab-projects-head button[aria-pressed="false"] {
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+.lab-projects-head button[aria-pressed="false"]:hover {
+  border-color: rgba(255, 255, 255, 0.5);
+  background: rgba(255, 255, 255, 0.17);
+  color: #ffffff;
+}
+.lab-project-search {
+  min-height: 46px;
+  border-color: #cbd6e6;
+  border-radius: 12px;
+  box-shadow: 0 4px 14px rgba(10, 28, 64, 0.07);
+}
+.lab-project-card {
+  overflow: hidden;
+  border-color: #d5deeb;
+  border-radius: 17px;
+  padding: 13px;
+  box-shadow: 0 7px 22px rgba(10, 28, 64, 0.075);
+  transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+}
+.lab-project-card:hover {
+  border-color: #aebfd8;
+  box-shadow: var(--shadow-soft);
+  transform: translateY(-2px);
+}
+.lab-project-thumb {
+  border: 1px solid #dde5f0;
+  border-radius: 13px;
+  background:
+    linear-gradient(rgba(16, 42, 92, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(16, 42, 92, 0.045) 1px, transparent 1px),
+    #fbfcfe;
+  background-size: 18px 18px;
+}
+.lab-project-card h3 { color: var(--ink-900); letter-spacing: -0.015em; }
+.lab-project-expected {
+  border: 1px solid #ead9a3;
+  border-radius: 11px;
+  background: #fff8df;
+  color: #4b3d12;
+  padding: 7px 9px;
+}
+.lab-project-card details summary { color: var(--navy); }
+.lab-project-card button { border-radius: 11px; }
+
+/* Dialogs and footer drawer. */
+.lab-modal-backdrop {
+  background: rgba(6, 17, 38, 0.64);
+  backdrop-filter: blur(7px) saturate(1.08);
+}
+.lab-modal {
+  border-color: #cbd6e6;
+  border-top: 4px solid var(--gold);
+  box-shadow: 0 30px 80px rgba(6, 17, 38, 0.42);
+}
+.lab-modal button,
+.lab-modal input,
+.lab-modal select,
+.lab-modal textarea { border-radius: 11px; }
+.lab-footer-drawer {
+  border-top-color: var(--gold);
+  background:
+    linear-gradient(90deg, rgba(201, 162, 39, 0.13), transparent 36%),
+    var(--navy2);
+}
+.lab-footer-drawer a,
+.lab-footer-drawer button { border-radius: 9px; }
+.lab-footer-drawer a:hover,
+.lab-footer-drawer button:hover { background: rgba(255, 255, 255, 0.09); }
+
+/* Phone keeps the same identity without stealing bench height. */
+@media (max-width: 639px) {
+  .lab-main { gap: 6px; }
+  .lab-bench-card { border-radius: 16px; padding: 5px; }
+  .bench-tools { min-height: 46px; padding-bottom: 5px; }
+  .lab-empty-overlay { border-radius: 18px; }
+  .lab-empty-steps { padding-inline: 7px; }
+  .lab-projects-head {
+    top: 6px;
+    padding: 12px;
+    border-radius: 16px;
+  }
+  .lab-projects-head h2 { font-size: 23px; }
+  .lab-project-card:hover { transform: none; }
+  .lab-palette-card { border-radius: 16px; padding: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lab-project-card:hover,
+  .lab-projects-head button:active { transform: none; }
+}
+
+/* ===== Final polish fix (2026-12-20) =====
+   Tools/Arrange menus, compact palette (>=7 full rows at 1440x900),
+   phone footer full text, Ecosystem pill inset, consistent labels,
+   visible phone bench title, compact offline banner. */
+
+/* Parts button: plus only when closed; clear open/active state. */
+.lab-top .lab-parts-open {
+  background: rgba(230, 188, 63, 0.24);
+  border-color: var(--gold-bright);
+  color: #ffe9a8;
+  box-shadow: inset 0 0 0 1px rgba(230, 188, 63, 0.45);
+}
+
+/* Offline banner: compact, wraps fully, never ellipsised. */
+.lab-banner-overlay.lab-offline {
+  height: auto; min-height: 44px; max-height: none;
+  padding: 4px 10px;
+}
+.lab-offline > span {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  line-height: 1.3;
+}
+@media (max-width: 639px) {
+  .lab-banner-overlay.lab-offline { gap: 6px; padding: 5px 8px; font-size: 12px; }
+  .lab-offline > button { padding: 0 10px; }
+}
+
+/* Palette: compact head + 72px tiles, scroll fade hint. */
+.lab-palette-card { padding: 10px; }
+.lab-palette-head { min-height: 40px; }
+.lab-palette-help { line-height: 1.3; white-space: nowrap; }
+.lab-palette input[type="search"] { min-height: 42px; }
+.lab-palette-close { display: none; }
+.lab-palette-scrollwrap {
+  position: relative; flex: 1 1 auto; min-height: 0;
+  display: flex; margin-top: 4px;
+}
+.lab-palette-scroll { flex: 1 1 auto; min-height: 0; }
+.lab-palette-scroll > div { margin-top: 6px; }
+.lab-palette-scroll > div:first-child { margin-top: 0; }
+.lab-palette h3 > button { min-height: 44px; }
+.lab-palette-fade {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 38px;
+  display: flex; align-items: flex-end; justify-content: center;
+  padding-bottom: 3px; pointer-events: none; z-index: 2;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.96) 62%);
+}
+.lab-palette-fade > span {
+  padding: 2px 11px; border-radius: 9999px;
+  background: var(--navy); color: #ffffff;
+  font-size: 11px; font-weight: 800; line-height: 1.5;
+  box-shadow: 0 4px 12px rgba(10, 28, 64, 0.3);
+}
+.lab-tile { min-height: 72px; }
+.lab-tile-main {
+  flex: 1 1 auto; min-width: 0;
+  display: grid; grid-template-columns: 40px minmax(0, 1fr);
+  column-gap: 7px; row-gap: 2px;
+  padding: 4px 6px; align-content: center;
+}
+.lab-tile-add {
+  grid-column: 1 / -1; width: 100%;
+  display: flex; align-items: center; gap: 7px;
+  min-height: 34px; padding: 0; text-align: left;
+  background: transparent; border: 0; cursor: pointer;
+}
+.lab-tile-art { width: 40px; padding: 2px; }
+.lab-tile-art > svg { width: 100%; height: 34px; }
+.lab-tile-name { font-size: 12.5px; line-height: 1.18; white-space: normal; }
+.lab-tile-spec { font-size: 12px; line-height: 1.25; white-space: normal; }
+.lab-tile-variant { grid-column: 2; }
+.lab-tile-variant select {
+  width: 100%; height: 28px; min-height: 28px;
+  padding: 0 6px; font-size: 12px;
+}
+.lab-tile-side { width: 38px; }
+.lab-tile-360, .lab-tile-drag { min-height: 36px; font-size: 12px; }
+.lab-tile > button { padding: 6px 8px; }
+.lab-tile > button > svg { height: 36px; width: 48px; }
+
+/* Footer: full text wraps, Ecosystem pill inset >=12px right/bottom. */
+.lab-footer-bar {
+  height: auto; min-height: 0;
+  padding: 5px 14px 12px; gap: 12px;
+}
+.lab-footer-line {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  line-height: 1.35; overflow-wrap: anywhere;
+}
+.lab-footer-toggle {
+  height: 40px; min-height: 40px; min-width: 132px;
+  padding: 0 16px; margin-left: auto;
+}
+@media (max-width: 639px) {
+  .lab-footer-bar { padding: 6px 12px 12px; gap: 10px; }
+  .lab-footer-line { font-size: 11px; line-height: 1.35; text-align: left; }
+  .lab-footer-extra { display: none; }
+  .lab-footer-place { display: inline; }
+  .lab-footer-toggle { min-width: 104px; padding: 0 10px; font-size: 12.5px; }
+  .lab-palette-close { display: inline-flex; min-width: 40px; justify-content: center; }
+  .lab-palette { max-height: 66svh; }
+}
+
+/* Phone bench toolbar: title visible, same labels as desktop,
+   tools wrap into two tidy rows (view row, then fit/arrange row). */
+@media (max-width: 639px) {
+  .bench-tools { flex-wrap: wrap; gap: 5px; min-height: 0; padding-bottom: 6px; }
+  .bench-tools > h2 {
+    position: static; width: auto; height: auto;
+    max-width: 132px; clip-path: none;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 14px; flex: 0 1 auto; padding-left: 10px;
+  }
+  .bench-tools > button,
+  .bench-tools .lab-bench-more-wrap > button {
+    padding: 0 8px; font-size: 12.5px; min-height: 40px;
+  }
+  .bench-tools > span[aria-label^="Zoom"] { padding: 4px 8px; }
+}
+
+/* Final polish pass 2: 7th palette row fully visible, phone status
+   in its own row, footer clear of the phone bottom bar. */
+.lab-tile { min-height: 66px; }
+.lab-tile-main { padding: 3px 6px; row-gap: 1px; grid-template-columns: 38px minmax(0, 1fr); }
+.lab-tile-add { min-height: 30px; }
+.lab-tile-art { width: 38px; padding: 1px; }
+.lab-tile-art > svg { height: 30px; }
+.lab-tile-name { line-height: 1.15; }
+.lab-tile-variant select { height: 26px; min-height: 26px; }
+.lab-tile-side { width: 36px; }
+.lab-tile-360, .lab-tile-drag { min-height: 33px; }
+.lab-footer {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+}
+@media (max-width: 639px) {
+  .bench-tools .lab-status {
+    position: static; transform: none; order: 99;
+    flex: 1 1 100%; width: auto; max-width: none;
+    padding: 1px 4px 0; border: 0; background: transparent;
+    box-shadow: none; text-align: left;
+    font-size: 11.5px; line-height: 1.3; font-weight: 600;
+    white-space: normal; overflow: visible; text-overflow: clip;
+    pointer-events: none;
+  }
+}
+
+/* Phone bottom bar: reserve its height in the shell itself, so the
+   navy footer band stays slim (no excess empty navy) while every
+   footer control sits above the bar. */
+.lab-shell {
+  height: calc(100svh - var(--bottom-padding, 0px));
+  max-height: calc(100svh - var(--bottom-padding, 0px));
+}
+.lab-page-scroll { height: calc(100svh - var(--bottom-padding, 0px)); }
+.lab-footer { padding-bottom: env(safe-area-inset-bottom, 0px); }
+body { background: #e7ecf3; }
+
+/* Footer safe reserve lives in the shell height above; the navy
+   band itself carries no extra bottom padding. Phone empty card
+   compacts so Add parts / Projects are fully visible. */
+.lab-footer { padding-bottom: 0; }
+@media (max-width: 639px) {
+  .lab-bench-card:has(.lab-empty-overlay) .lab-status { display: none; }
+  .lab-empty-overlay { padding: 12px 14px 12px; }
+  .lab-empty-crest { width: 36px; height: 36px; margin-bottom: 4px; }
+  .lab-empty-overlay strong { font-size: 18px; }
+  .lab-empty-overlay > span { font-size: 13px; line-height: 1.4; }
+  .lab-empty-steps { margin-top: 8px; }
+  .lab-empty-overlay button { min-height: 42px; }
+}
+
+/* ===== Last visual-defect sweep (2026-12-20) =====
+   1. Open Ecosystem drawer layers ABOVE the Sketch·Serial·Checks
+      panel (z-50) and menus (z-56), below modals (z-70), so the
+      Explore / Guides / Contact columns are never clipped behind
+      the right panel. Closing restores the footer stacking. */
+.lab-footer-open { z-index: 65; }
+.lab-page-scroll > .lab-footer-open { z-index: 65; }
+.lab-footer-drawer { max-height: min(360px, 52svh); }
+
+/* 2. Reserved phone tab-bar area below the shell paints footer
+      navy, never a blank light-grey strip. Footer controls stay
+      above the bar via the shell height reserve above. */
+html, body { background: var(--navy2); }
+
+/* 3a. Serial state pill stacks clear above the Serial Monitor
+       strip instead of overlapping its bottom-right corner. */
+@media (min-width: 1024px) {
+  .lab-main:has(.lab-serial-strip) .lab-collapsed { bottom: 134px; }
+}
+
+/* 3b. Bench status: one clean line, ellipsis at the end, full
+       text in the title tooltip — never a half-cut second line. */
+@media (min-width: 640px) {
+  .bench-tools .lab-status {
+    display: block;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    line-height: 1.35; padding: 6px 12px;
+  }
+}
+
+/* 3c. Lesson title shows fuller (smaller, wider cap) while the
+       toolbar controls keep their places, idle, no scroll. */
+.bench-tools > h2 { max-width: 300px; font-size: 15px; }
+@media (max-width: 639px) {
+  .bench-tools > h2 { max-width: 150px; font-size: 13.5px; }
+}
+/* Footer bar (Ecosystem toggle) stays clickable above the drawer
+   backdrop, so the toggle itself closes the drawer. */
+.lab-footer-bar { position: relative; z-index: 47; }
+
+/* ===== Board letters readable (2026-12-20) =====
+   Screen-space label pills: solid warm-white plate, navy text,
+   never scaled by bench zoom, never squished or rotated. */
+.lab-bench-svgwrap { position: relative; }
+.lab-board-labels {
+  position: absolute; inset: 0; z-index: 15;
+  pointer-events: none; overflow: hidden;
+  border-radius: 12px;
+}
+.lab-label-leaders { position: absolute; inset: 0; pointer-events: none; }
+.lab-name-pill, .lab-pin-pill {
+  position: absolute; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 3px 8px; border-radius: 999px; text-align: center;
+  background: #fff8ec; color: #111827;
+  border: 1px solid rgba(17, 24, 39, 0.55);
+  box-shadow: 0 2px 8px rgba(10, 28, 64, 0.28);
+  line-height: 1.25; letter-spacing: 0.01em; white-space: normal;
+  overflow-wrap: break-word; pointer-events: none;
+}
+.lab-board-title-pill {
+  pointer-events: auto; cursor: pointer; border-radius: 12px;
+  font-family: inherit;
+}
+.lab-board-title-pill:hover { border-color: var(--gold); }
+.lab-pin-pill { padding: 2px 6px; border-radius: 8px; white-space: nowrap; }
+
+/* Warning banner: in-flow row above the bench table, never an
+   overlay covering boards (0px² overlap). */
+.lab-bench-table-wrap .lab-problem-alert {
+  position: static; height: auto; max-height: none;
+  margin: 6px 0 0; white-space: normal;
+}
+.lab-bench-table-wrap .lab-problem-alert strong {
+  white-space: normal; overflow: visible; text-overflow: clip;
+  line-height: 1.35;
+}
+/* Overview / readable-view chip: in-flow docked row. */
+.lab-view-chip {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 6px; padding: 6px 10px; border-radius: 12px;
+  background: #fff8df; border: 1px solid #e8cf8a;
+  color: #4b3d12; font-size: 13px; font-weight: 700; line-height: 1.35;
+}
+.lab-view-chip button {
+  min-height: 44px; padding: 0 14px; border-radius: 999px;
+  background: var(--navy); color: #ffffff; font-weight: 800;
+  border: 1px solid var(--navy2); cursor: pointer;
+}
+/* 3D bench button always visible, incl. phone (>=44px target). */
+.lab-top .lab-3d { display: inline-flex; min-height: 44px; align-items: center; }
+@media (max-width: 639px) {
+  .lab-bar .lab-3d { order: 1; flex: 0.62 1 0; min-width: 44px; padding: 0 2px; font-size: 12px; justify-content: center; }
+  .lab-brand { flex: 0 0 86px; }
+  .lab-bar .lab-projects, .lab-bar .lab-mentor { font-size: 11.5px; padding: 0 2px; }
+  .lab-header-more-wrap { flex: 0.8 1 0; }
+}
+
+/* Page scroll (boss 2026-12-20): the Circuit Lab page scrolls
+   vertically so nothing is congested; header/toolbar sticky and
+   idle, footer slim sticky below, never sideways scroll. */
+.lab-shell { overflow-y: auto; overflow-x: hidden; }
+.lab-shell > .lab-top { position: sticky; top: 0; z-index: 45; }
+.lab-shell > .lab-footer { position: sticky; bottom: 0; z-index: 40; }
+.lab-shell > .lab-footer-open { z-index: 65; }
+.lab-main { flex: 1 0 auto; }
+.lab-bench-section {
+  min-height: calc(100svh - var(--bottom-padding, 0px) - 168px);
+}
+@media (max-width: 639px) {
+  .lab-bench-section {
+    min-height: calc(100svh - var(--bottom-padding, 0px) - 190px);
+  }
+}
+.lab-bench-table-wrap { display: flex; flex-direction: column; }
+.lab-bench-svgwrap { flex: 1 1 auto; min-height: 0; }
+.lab-bench-svgwrap > .lab-bench-table { height: 100%; }
+.lab-bench-table-wrap .lab-problem-alert,
+.lab-bench-table-wrap .lab-view-chip { flex: none; }
+
+/* Phone header fit + footer pin + bench height (audit fixes) */
+.lab-shell > .lab-footer { margin-top: auto; }
+.lab-bench-section {
+  min-height: calc(100svh - var(--bottom-padding, 0px) - 232px);
+}
+@media (min-width: 640px) {
+  .lab-status {
+    white-space: normal; overflow: visible; text-overflow: clip;
+    line-height: 1.25; flex: 1 1 200px; min-width: 140px;
+  }
+}
+@media (max-width: 639px) {
+  .lab-bench-section {
+    min-height: calc(100svh - var(--bottom-padding, 0px) - 215px);
+  }
+  .lab-top { gap: 3px; padding-left: 6px; padding-right: 6px; }
+  .lab-brand { flex: none; width: auto; max-width: 104px; }
+  .lab-brand h1 { font-size: 12px; line-height: 1.15; }
+  .lab-top .lab-head-btn { padding: 0 7px; font-size: 12.5px; }
+  .lab-top .lab-run { padding: 0 10px; }
+}
+
+/* Reserved tab-bar area paints navy at every wrapper level. */
+html, body, .hatch-space-root, [data-generated-space-root] {
+  background: var(--navy2) !important;
+}
+/* Main row height is viewport-derived so palette/mentor content
+   scrolls internally and the bench card never stretches; the shell
+   itself page-scrolls when banner/chip/footer push past it. */
+.lab-main {
+  height: calc(100svh - var(--bottom-padding, 0px) - 122px);
+  min-height: 540px;
+}
+.lab-bench-section { min-height: 0; }
+@media (max-width: 639px) {
+  .lab-main {
+    height: calc(100svh - var(--bottom-padding, 0px) - 118px);
+    min-height: 500px;
+  }
+  .lab-top .lab-head-btn, .lab-top .lab-run { flex: none; }
+  .lab-brand { flex: 1 1 auto; min-width: 0; }
+  .lab-brand h1 { font-size: 11.5px; }
+  .lab-top .lab-head-btn { padding: 0 6px; font-size: 12px; }
+  .lab-top .lab-run { padding: 0 8px; font-size: 12.5px; }
+}
+
+@media (max-width: 639px) {
+  .lab-bar { gap: 3px; padding: 5px 6px 4px; flex-wrap: nowrap; }
+  .lab-bar .lab-btn { padding: 0 6px; font-size: 12px; }
+  .lab-bar .lab-run { min-width: 62px; padding: 0 8px; font-size: 12.5px; }
+  .lab-bar .lab-3d { min-width: 40px; }
+  .lab-brand { flex: 0 1 98px; gap: 5px; }
+  .lab-crest { width: 30px; height: 30px; }
+  .lab-title { font-size: 11.5px; line-height: 1.15; }
+  .lab-subtitle { display: none; }
+  .lab-header-more-wrap { flex: none; }
+}
+
+@media (max-width: 639px) {
+  .lab-break { display: none !important; }
+  .lab-bar .lab-parts, .lab-bar .lab-code,
+  .lab-bar .lab-checks, .lab-bar .lab-save { display: none !important; }
+  .lab-brand { order: 1; }
+  .lab-bar .lab-projects { order: 2; margin-left: 0; }
+  .lab-bar .lab-mentor { order: 3; }
+  .lab-bar .lab-run { order: 4; }
+  .lab-bar .lab-3d { order: 5; }
+  .lab-header-more-wrap { order: 6; margin-left: auto; }
+}
+
+/* ===== Boss correction pass (2026-12-20): page scrolls, Mentor +
+   Components open at start, 3D + New bench always visible, board
+   letters big. This block is last and wins. ===== */
+html, body { height: auto; overflow-y: auto; overflow-x: hidden; }
+.lab-shell {
+  height: auto; max-height: none; min-height: 100svh;
+  overflow: visible; display: flex; flex-direction: column;
+}
+.lab-shell > .lab-top { position: sticky; top: 0; z-index: 45; }
+.lab-shell > .lab-footer { position: sticky; bottom: 0; z-index: 40; margin-top: auto; }
+.lab-main {
+  height: auto; min-height: 0; flex: none; width: 100%;
+  grid-template-rows: none; align-items: start;
+  padding-top: 8px; padding-bottom: 10px;
+}
+.lab-bench-section { height: auto; min-height: 0; overflow: visible; }
+.lab-bench-card { height: auto; overflow: visible; border-radius: 18px; }
+.lab-bench-table-wrap { height: min(72svh, 760px); min-height: 440px; }
+.lab-palette, .lab-mentor-wrap {
+  height: auto; max-height: none; overflow: visible; min-height: 0;
+}
+.lab-palette-card { height: auto; box-shadow: var(--shadow-card); border-radius: 16px; }
+.lab-palette-scroll { max-height: 54svh; }
+.lab-mentor-wrap > * { border-radius: 16px; box-shadow: var(--shadow-card); }
+@media (min-width: 1280px) {
+  .lab-palette, .lab-mentor-wrap {
+    position: sticky; top: 64px;
+    max-height: calc(100svh - 118px); overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .lab-palette-scroll { max-height: none; }
+}
+@media (max-width: 639px) {
+  .lab-bench-table-wrap { height: 58svh; min-height: 400px; }
+  .lab-palette-scroll { max-height: 48svh; }
+}
+/* Status pill floats above the sticky footer while page scrolls. */
+.lab-status {
+  position: fixed; left: 10px; bottom: 56px; z-index: 35;
+  max-width: min(560px, calc(100vw - 20px));
+}
+/* 3D bench: gold, icon + words, impossible to miss at any width. */
+.lab-top .lab-3d-gold {
+  background: linear-gradient(180deg, #f0c94e 0%, var(--gold) 100%);
+  border: 1.5px solid #a8841c; color: var(--navy2);
+  font-weight: 850; box-shadow: 0 4px 14px rgba(201,162,39,.45);
+}
+.lab-top .lab-3d-gold:hover { background: linear-gradient(180deg,#f7d66b,#d9b02e); color: var(--navy2); }
+.lab-top .lab-new { font-weight: 800; }
+/* Board letters: solid white plates, strong border, big type. */
+.lab-name-pill, .lab-pin-pill {
+  background: #ffffff; border: 1.5px solid #334155;
+  box-shadow: 0 3px 10px rgba(10,28,64,.35); color: #0b1220;
+}
+.lab-board-title-pill { border-color: var(--gold); border-width: 2px; background: #fff8ec; }
+/* Phone toolbar: two clean rows. Row 1 brand/Projects/Mentor/Run,
+   row 2 ＋ New bench (one tap) + ⬢ 3D bench + Tools. Nothing the
+   boss asked for hides inside a menu. */
+@media (max-width: 639px) {
+  .lab-bar { flex-wrap: wrap; gap: 5px; padding: 6px; }
+  .lab-brand { order: 1; flex: 1 1 104px; min-width: 0; }
+  .lab-crest { width: 34px; height: 34px; }
+  .lab-title { font-size: 13.5px; }
+  .lab-bar .lab-projects { order: 2; flex: none; }
+  .lab-bar .lab-mentor { order: 3; flex: none; }
+  .lab-bar .lab-run { order: 4; flex: none; min-width: 74px; }
+  .lab-bar .lab-new {
+    order: 5; flex: 1.15 1 0; display: inline-flex !important;
+    justify-content: center; font-size: 13px;
+  }
+  .lab-bar .lab-3d {
+    order: 6; flex: 1.15 1 0; min-width: 96px;
+    justify-content: center; font-size: 13.5px;
+  }
+  .lab-header-more-wrap { order: 7; flex: 0.75 1 0; margin-left: 0; }
+  .lab-header-more { width: 100%; justify-content: center; }
+}
+
+/* ===== Mobile vertical game mode (boss 2026-12-20) =====
+   Portrait phones: bench hero, Mentor quest strip, big thumb game
+   bar. Premium navy/burgundy/gold — no arcade neon. */
+.lab-quest, .lab-gamebar { display: none; }
+@media (max-width: 639px) {
+  .lab-shell { padding-bottom: 84px; }
+  .lab-quest {
+    display: flex; align-items: center; gap: 8px; position: relative;
+    margin: 0 0 6px; padding: 8px 10px; border-radius: 14px;
+    background: linear-gradient(180deg, #16305f, var(--navy2));
+    color: #fff; box-shadow: var(--shadow-card); overflow: hidden;
+  }
+  .lab-quest-level {
+    flex: none; padding: 4px 9px; border-radius: 999px;
+    background: var(--gold); color: var(--navy2);
+    font-size: 12.5px; font-weight: 850; white-space: nowrap;
+  }
+  .lab-quest-text { flex: 1 1 auto; min-width: 0; font-size: 13.5px; font-weight: 700; line-height: 1.25; }
+  .lab-quest-stars { flex: none; font-size: 17px; letter-spacing: 1px; }
+  .lab-star-on { color: var(--gold-bright); }
+  .lab-star-off { color: rgba(255,255,255,.32); }
+  .lab-quest-mentor {
+    flex: none; min-height: 44px; padding: 0 12px; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,.45); background: rgba(255,255,255,.12);
+    color: #fff; font-weight: 800; font-size: 13px;
+  }
+  .lab-confetti { position: absolute; inset: 0; pointer-events: none; }
+  .lab-confetti i {
+    position: absolute; top: -8px; width: 7px; height: 11px; border-radius: 2px;
+    animation: lab-confetti-fall 1.6s ease-in forwards;
+  }
+  @keyframes lab-confetti-fall {
+    to { transform: translateY(64px) rotate(340deg); opacity: 0; }
+  }
+  .lab-gamebar {
+    display: grid; grid-template-columns: 1fr 1fr 1.35fr 1fr 1fr; gap: 6px;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 48;
+    padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+    background: linear-gradient(180deg, #122e63, var(--navy2));
+    border-top: 2px solid var(--gold);
+    box-shadow: 0 -8px 24px rgba(10,28,64,.35);
+  }
+  .lab-gamebar button {
+    min-height: 56px; border-radius: 14px; border: 1px solid rgba(255,255,255,.28);
+    background: rgba(255,255,255,.10); color: #fff;
+    font-size: 13.5px; font-weight: 800; line-height: 1.15;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  }
+  .lab-gamebar button span { font-size: 16px; line-height: 1; }
+  .lab-gamebar button:active { transform: scale(.96); }
+  .lab-gamebar button[aria-pressed="true"] { background: var(--burgundy); border-color: #d98a97; }
+  .lab-gamebar .lab-gamebar-run {
+    background: linear-gradient(180deg, #f0c94e, var(--gold));
+    border-color: #a8841c; color: var(--navy2); font-size: 17px; font-weight: 900;
+    box-shadow: 0 5px 16px rgba(201,162,39,.5);
+  }
+  /* Footer sits above the game bar when scrolled to the end. */
+  .lab-shell > .lab-footer { bottom: 76px; }
+  .lab-status { bottom: 140px; }
+  /* Parts tray: game inventory sheet under the bench. */
+  .lab-palette-card { border-radius: 20px 20px 16px 16px; border-top: 3px solid var(--gold); }
+  /* Wire mode: pins glow so one-thumb tap-tap wiring is obvious. */
+  .lab-wire-mode .lab-bench-table circle[role="button"] {
+    stroke: var(--gold); stroke-width: .09; fill: rgba(201,162,39,.35);
+  }
+  /* Friendly shake on a real wiring problem alert. */
+  .lab-problem-alert { animation: lab-shake .45s ease; }
+  @keyframes lab-shake {
+    0%,100% { transform: translateX(0); } 25% { transform: translateX(-5px); }
+    55% { transform: translateX(5px); } 80% { transform: translateX(-3px); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .lab-confetti i, .lab-problem-alert { animation: none; }
+    .lab-gamebar button:active { transform: none; }
+  }
+}
+
+/* Boss correction 2: panels stack in the page scroll below the
+   bench (never sheets covering it); toolbar labels never truncate. */
+@media (max-width: 1279px) {
+  .lab-palette, .lab-mentor-wrap {
+    position: static; left: auto; right: auto; bottom: auto;
+    max-height: none; overflow: visible; box-shadow: none;
+  }
+  .lab-main { grid-template-rows: none; }
+}
+@media (max-width: 639px) {
+  .lab-bar .lab-new { flex: 1 1 36%; min-width: 118px; }
+  .lab-bar .lab-3d { flex: 1 1 36%; min-width: 118px; }
+  .lab-header-more-wrap { flex: 1 1 18%; min-width: 64px; }
+  .lab-bar .lab-btn { overflow: visible; text-overflow: clip; }
+}
+button[aria-label="Close part card"] { min-width: 44px !important; width: 44px; flex: none; }
+
+/* ===== CLASSIC RESTORE (boss 2026-12-20 10:30 IST) =====
+   "Before only it was good... colour combination before was nice."
+   Warm ivory/cream workspace, white pill toolbar, black Projects +
+   Run pills, green Checks, gold 3D, navy-blue/gold/ivory Mentor panel (burgundy changed to blue 2026-12-21),
+   cream footer with navy Ecosystem pill. This block is last. */
+:root {
+  --bg: #fffff0; --surface: #fffdf4; --surface2: #fff8e7;
+  --text: #171717; --dim: #57534e; --border: #e7ddc8;
+  --accent: #111111; --shadow-card: 0 4px 16px rgba(122, 90, 20, 0.10);
+  --shadow-soft: 0 6px 20px rgba(122, 90, 20, 0.12);
+  --shadow-lift: 0 14px 36px rgba(90, 64, 10, 0.20);
+}
+html, body, .hatch-space-root, [data-generated-space-root] {
+  background: #fffff0 !important;
+}
+.lab-shell, .lab-page-scroll { background: #fffff0; }
+::selection { background: var(--gold-soft); color: var(--navy2); }
+::-webkit-scrollbar-thumb { background: #b8a678; }
+.panel-scroll { scrollbar-color: #b8a678 transparent; }
+.panel-scroll::-webkit-scrollbar-thumb { background: #b8a678; }
+
+/* Header: cream bar, white pills (before screenshot) */
+.lab-top {
+  background: #fffff0; border-bottom: 1px solid var(--border);
+  box-shadow: 0 1px 0 var(--border);
+}
+.lab-crest { background: #fff; box-shadow: 0 0 0 1px var(--border); }
+.lab-top .lab-title { color: var(--navy); }
+.lab-top .lab-title span:first-child { color: var(--navy); }
+.lab-top .lab-title span:last-child { color: var(--burgundy); }
+.lab-top .lab-subtitle { color: #6b6250; }
+.lab-top .lab-btn {
+  background: #ffffff; border: 1px solid #d8cfb8; color: #171717;
+  border-radius: 9999px; font-weight: 700;
+  box-shadow: 0 1px 3px rgba(122, 90, 20, 0.10);
+}
+.lab-top .lab-btn:hover { background: #fff8e7; border-color: var(--gold); color: var(--navy); }
+.lab-top .lab-btn[aria-pressed="true"], .lab-top .lab-btn[aria-expanded="true"] {
+  background: #fff3cf; border-color: var(--gold); color: var(--navy2);
+  box-shadow: inset 0 0 0 1px var(--gold);
+}
+.lab-top .lab-projects, .lab-top .lab-run {
+  background: #111111; border-color: #111111; color: #ffffff; font-weight: 800;
+}
+.lab-top .lab-projects:hover, .lab-top .lab-run:hover { background: #262626; color: #ffffff; }
+.lab-top .lab-run[aria-label="Stop simulation"] {
+  background: var(--burgundy); border-color: #5d1420; color: #ffffff;
+}
+.lab-top .lab-checks { background: #1e7a46; border-color: #14632f; color: #ffffff; font-weight: 800; }
+.lab-top .lab-checks:hover { background: #239354; color: #ffffff; }
+.lab-top .lab-3d-gold {
+  background: linear-gradient(180deg, #f0c94e, var(--gold));
+  border: 1.5px solid #a8841c; color: var(--navy2); font-weight: 850;
+}
+.lab-top .lab-parts-open { background: #fff3cf; border-color: var(--gold); color: var(--navy2); }
+.lab-speed-select { background: #fff; border: 1px solid #d8cfb8; border-radius: 9999px; }
+.lab-menu { background: #fffdf4; border-color: var(--border); box-shadow: var(--shadow-lift); }
+.lab-menu-item { color: #26221a; }
+.lab-menu-item:hover { background: var(--surface2); color: var(--navy); }
+
+/* Bench: cream dotted table in a warm card */
+.lab-bench-card {
+  background: #fffdf4; border: 1px solid var(--border);
+  border-radius: 16px; box-shadow: var(--shadow-card);
+}
+.bench-tools { border-bottom: 1px solid var(--border); }
+.bench-tools > h2 { color: var(--navy); }
+.bench-tools > button, .bench-tools .lab-bench-more-wrap > button {
+  background: #ffffff; border: 1px solid #d8cfb8; color: #26221a;
+  border-radius: 9999px; font-weight: 700;
+}
+.bench-tools > button:hover:not(:disabled),
+.bench-tools .lab-bench-more-wrap > button:hover { background: #fff8e7; color: var(--navy); }
+.bench-tools > button:disabled { background: #faf5e6; color: #a89a7a; }
+.bench-tools > span[aria-label^="Zoom"] {
+  background: #fff; border: 1px solid #d8cfb8; color: var(--navy);
+}
+.lab-bench-table { border-color: #e0d3ae; box-shadow: inset 0 1px 4px rgba(122,90,20,.10); }
+.lab-legend { background: rgba(255,253,244,.95); border-color: var(--border); color: #4a4232; }
+.lab-live-controls { background: var(--surface2); border-color: var(--border); }
+.lab-status { color: var(--dim); }
+.lab-empty-overlay { background: #fffdf4; border-color: var(--border); box-shadow: var(--shadow-lift); }
+.lab-empty-steps { background: var(--surface2); border-color: var(--border); }
+.lab-empty-steps b { background: #111; }
+
+/* View chip: one slim line, never a giant banner */
+.lab-view-chip { padding: 3px 8px; font-size: 12.5px; border-radius: 999px; }
+.lab-view-chip button { min-height: 40px; padding: 0 14px; background: #111; border-color: #111; }
+
+/* Serial: in-flow under the bench, never overlapping the circuit */
+.lab-serial-strip {
+  position: static; width: auto; margin: 6px 0 0;
+  border-radius: 12px; box-shadow: var(--shadow-card);
+}
+
+/* Pin/name letters: small neat plates like before */
+.lab-name-pill, .lab-pin-pill {
+  background: rgba(255, 253, 244, 0.94); color: #26221a;
+  border: 1px solid rgba(90, 74, 40, 0.45);
+  box-shadow: 0 1px 4px rgba(90, 64, 10, 0.18);
+  padding: 1px 7px; line-height: 1.2;
+}
+.lab-pin-pill { padding: 0 5px; border-radius: 6px; }
+.lab-board-title-pill { background: #fff8ec; border-color: var(--gold); }
+
+/* Components: cream panel, white tiles */
+.lab-palette-card {
+  background: #fffdf4; border-color: var(--border);
+  box-shadow: var(--shadow-card);
+}
+#palette-heading { color: var(--navy); }
+.lab-palette input[type="search"] { background-color: #fff; border-color: #d8cfb8; }
+.lab-palette h3 > button { color: var(--burgundy); }
+.lab-palette h3 > button:hover { background: var(--surface2); }
+.lab-tile { background: #ffffff; border-color: var(--border); box-shadow: none; }
+.lab-tile:hover { border-color: var(--gold); box-shadow: 0 6px 16px rgba(122,90,20,.14); }
+.lab-tile-art { background: #fff8e7; border-color: var(--border); }
+.lab-tile select { background: #fffdf4; border-color: #d8cfb8; color: #26221a; }
+.lab-tile > div:last-child { background: #fff8e7; border-left-color: var(--border); }
+.lab-palette-fade { background: linear-gradient(180deg, rgba(255,253,244,0), rgba(255,253,244,.97) 62%); }
+.lab-palette-fade > span { background: var(--navy); }
+
+/* Mentor: navy-blue/gold/ivory panel (burgundy changed to blue, boss 2026-12-21) */
+.lab-mentor-panel { border-color: #c9a94f; box-shadow: var(--shadow-card); }
+
+/* Projects inside Lessons: classic cream library, black/gold tabs */
+.lab-projects-head {
+  background: #fffdf4; border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+}
+.lab-projects-head h2 { color: var(--navy); }
+.lab-projects-head h2::after { color: var(--burgundy); }
+.lab-projects-head button[aria-label="Back to bench, close Projects"],
+.lab-projects-head button[aria-pressed="true"] {
+  background: #111111; border: 1px solid #111111; color: #ffffff; box-shadow: none;
+}
+.lab-projects-head button[aria-pressed="false"] {
+  background: #ffffff; border: 1px solid #d8cfb8; color: #26221a;
+}
+.lab-projects-head button[aria-pressed="false"]:hover {
+  background: #fff8e7; border-color: var(--gold); color: var(--navy);
+}
+.lab-project-card { background: #ffffff; border-color: var(--border); box-shadow: var(--shadow-card); }
+.lab-project-card:hover { border-color: var(--gold); }
+.lab-project-thumb {
+  background:
+    radial-gradient(circle, #d9c9a3 1.2px, transparent 1.3px) 0 0/18px 18px,
+    #fffdf0;
+  border-color: var(--border);
+}
+.lab-project-card h3 { color: var(--navy); }
+.lab-project-search { border-color: #d8cfb8; box-shadow: none; }
+
+/* Footer: slim cream, navy Ecosystem pill (before screenshot) */
+.lab-footer { background: #fffff0; border-top: 1px solid var(--border); }
+.lab-footer-bar { color: var(--dim); }
+.lab-footer-line a { color: var(--navy); }
+.lab-footer-toggle {
+  background: var(--navy2); color: #fffff0; border: 1px solid var(--navy2);
+  box-shadow: 0 3px 10px rgba(11,30,66,.30);
+}
+.lab-footer-toggle:hover { filter: brightness(1.25); }
+.lab-footer-drawer { background: var(--navy2); }
+
+/* Desktop: Components left, bench centre, Mentor right from 1024px */
+@media (min-width: 1024px) {
+  .lab-palette, .lab-mentor-wrap {
+    position: sticky; top: 64px;
+    max-height: calc(100svh - 118px); overflow-y: auto; scrollbar-width: thin;
+  }
+  .lab-palette-scroll { max-height: none; }
+}
+
+/* Phone portrait: classic colours + rotate hint (never blocks) */
+@media (max-width: 639px) and (orientation: portrait) {
+  .lab-quest-text::after {
+    content: " · Rotate sideways ↻";
+    color: var(--gold-soft); font-weight: 700;
+  }
+}
+@media (max-width: 639px) {
+  .lab-gamebar {
+    background: #fffff0; border-top: 1px solid var(--border);
+    box-shadow: 0 -6px 20px rgba(122,90,20,.18);
+  }
+  .lab-gamebar button {
+    background: #ffffff; border: 1px solid #d8cfb8; color: #26221a;
+    border-radius: 9999px;
+  }
+  .lab-gamebar button[aria-pressed="true"] { background: var(--gold-soft); border-color: var(--gold); color: var(--navy2); }
+  .lab-gamebar .lab-gamebar-run { background: #111111; border-color: #111111; color: #ffffff; box-shadow: none; }
+}
+
+/* ===== MOBILE HORIZONTAL (landscape) game building =====
+   Boss correction supersedes vertical: phone sideways = bench hero,
+   quest strip, big thumb game bar, Components + Mentor below in
+   the page scroll, tap pin -> tap pin wiring. */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
+  .lab-shell { padding-bottom: 78px; }
+  .lab-bar { flex-wrap: nowrap; gap: 4px; padding: 4px 6px; }
+  .lab-brand { flex: 0 1 auto; }
+  .lab-crest { width: 30px; height: 30px; }
+  .lab-title { font-size: 13px; white-space: nowrap; }
+  .lab-subtitle { display: none; }
+  .lab-bar .lab-btn { padding: 0 9px; font-size: 12.5px; }
+  .lab-main { grid-template-columns: 1fr 1fr; }
+  .lab-bench-section { grid-column: 1 / -1; order: 1; }
+  .lab-palette { order: 2; }
+  .lab-mentor-wrap { order: 3; }
+  .lab-bench-table-wrap { height: calc(100svh - 218px); min-height: 218px; }
+  .lab-quest {
+    display: flex; align-items: center; gap: 8px; position: relative;
+    margin: 0 0 5px; padding: 5px 10px; border-radius: 999px;
+    background: linear-gradient(180deg, #16305f, var(--navy2));
+    color: #fff; overflow: hidden;
+  }
+  .lab-quest-level {
+    flex: none; padding: 3px 9px; border-radius: 999px;
+    background: var(--gold); color: var(--navy2);
+    font-size: 12.5px; font-weight: 850; white-space: nowrap;
+  }
+  .lab-quest-text { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lab-quest-stars { flex: none; font-size: 16px; letter-spacing: 1px; }
+  .lab-star-on { color: var(--gold-bright); }
+  .lab-star-off { color: rgba(255,255,255,.32); }
+  .lab-quest-mentor {
+    flex: none; min-height: 40px; padding: 0 12px; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,.45); background: rgba(255,255,255,.12);
+    color: #fff; font-weight: 800; font-size: 13px;
+  }
+  .lab-gamebar {
+    display: grid; grid-template-columns: 1fr 1fr 1.35fr 1fr 1fr; gap: 6px;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 48;
+    padding: 7px 10px calc(7px + env(safe-area-inset-bottom, 0px));
+    background: #fffff0; border-top: 1px solid var(--border);
+    box-shadow: 0 -6px 20px rgba(122,90,20,.18);
+  }
+  .lab-gamebar button {
+    min-height: 52px; border-radius: 9999px; border: 1px solid #d8cfb8;
+    background: #ffffff; color: #26221a; font-size: 14px; font-weight: 800;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  }
+  .lab-gamebar button span { font-size: 16px; line-height: 1; }
+  .lab-gamebar button[aria-pressed="true"] { background: var(--gold-soft); border-color: var(--gold); }
+  .lab-gamebar .lab-gamebar-run { background: #111111; border-color: #111111; color: #ffffff; font-size: 17px; font-weight: 900; }
+  .lab-shell > .lab-footer { bottom: 70px; }
+  .lab-wire-mode .lab-bench-table circle[role="button"] {
+    stroke: var(--gold); stroke-width: .09; fill: rgba(201,162,39,.35);
+  }
+}
+
+/* ===== OLD-STYLE SCROLL + DOCK FIX (boss 2026-12-20 10:38 IST) =====
+   "getting issues in scrolling components and Serial Monitor mistake
+   and Sketch · Serial · Checks ... not like old style"
+   1) Components: ONE contained scroll region inside the card;
+      heading/Expand/Collapse/search stay fixed at the top of the
+      panel; visible scrollbar; wheel/trackpad/touch never chain
+      into the page. No outer-aside second scrollbar.
+   2) Serial Monitor: one place only — the Serial tab of the dock.
+   3) Sketch · Serial · Checks: always-visible bar + tabbed dock
+      below the bench (centre column). Mentor stays right,
+      Components stay left; closing returns both exactly.
+   This block is last and wins. */
+
+/* --- Components: single scroll region, sticky panel head --- */
+.lab-palette-card { display: flex; flex-direction: column; min-height: 0; }
+.lab-palette-head, .lab-palette-help, .lab-palette-card > label { flex: none; }
+.lab-palette-scrollwrap { flex: 1 1 auto; min-height: 0; display: flex; position: relative; }
+.lab-palette-scroll {
+  flex: 1 1 auto; min-height: 0; height: 100%;
+  overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain; scrollbar-gutter: stable;
+  touch-action: pan-y; -webkit-overflow-scrolling: touch;
+}
+.lab-tile-add { touch-action: pan-y; }
+@media (min-width: 1024px) {
+  .lab-palette {
+    position: sticky; top: 64px;
+    height: calc(100svh - 118px); max-height: calc(100svh - 118px);
+    overflow: visible;
+  }
+  .lab-palette-card { height: 100%; max-height: 100%; }
+  .lab-palette-scroll { max-height: none; }
+  /* Mentor: panel owns its scroll; the wrap adds no second one. */
+  .lab-mentor-wrap {
+    position: sticky; top: 64px;
+    height: calc(100svh - 118px); max-height: calc(100svh - 118px);
+    overflow: visible;
+  }
+  .lab-mentor-wrap .lab-mentor-panel {
+    height: 100% !important; max-height: 100%;
+  }
+}
+@media (max-width: 1023px) {
+  .lab-palette { height: auto; max-height: none; overflow: visible; }
+  .lab-palette-card { height: auto; }
+  .lab-palette-scroll { height: auto; max-height: 54svh; }
+  .lab-mentor-wrap { height: auto; max-height: none; overflow: visible; }
+}
+@media (max-width: 639px) {
+  .lab-palette-scroll { max-height: 48svh; }
+}
+/* Landscape phone: Components + Mentor sit below the bench in the
+   page scroll; their inner lists still scroll on their own. */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
+  .lab-palette-scroll { max-height: 62svh; }
+}
+
+/* --- Status line: in-flow in the bench tools row, never a floating
+       pill covering Components, its scrollbar, or Mentor. --- */
+.lab-status {
+  position: static; transform: none; left: auto; bottom: auto;
+  flex: 1 1 200px; min-width: 120px; max-width: none;
+  padding: 2px 4px; border: 0; background: transparent;
+  box-shadow: none; text-align: left; pointer-events: auto;
+  font-size: 12.5px; line-height: 1.3; font-weight: 600;
+  color: var(--dim); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+@media (max-width: 639px) {
+  .lab-status { flex: 1 1 100%; order: 99; white-space: normal; }
+}
+
+/* --- Sketch · Serial · Checks dock (old style, below bench) --- */
+.lab-dock { scroll-margin-top: 72px; background: #fffdf4; }
+.lab-dock-head {
+  background: #fff8e7; border-bottom: 1px solid var(--border);
+  min-height: 52px;
+}
+.lab-dock-tab {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 44px; padding: 0 16px; border-radius: 9999px;
+  background: #ffffff; border: 1px solid #d8cfb8; color: #26221a;
+  font-size: 14.5px; font-weight: 800; cursor: pointer;
+  box-shadow: 0 1px 3px rgba(122, 90, 20, 0.10);
+}
+.lab-dock-tab:hover { background: #fff8e7; border-color: var(--gold); color: var(--navy); }
+.lab-dock-tab-on {
+  background: #111111; border-color: #111111; color: #ffffff;
+}
+.lab-dock-tab-on:hover { background: #262626; color: #ffffff; }
+.lab-dock-badge {
+  display: inline-flex; min-width: 24px; align-items: center; justify-content: center;
+  padding: 1px 6px; border-radius: 9999px;
+  background: var(--burgundy); color: #ffffff;
+  font-size: 12px; font-weight: 850; line-height: 1.4;
+}
+.lab-serial-dot { font-size: 11px; font-weight: 850; letter-spacing: .02em; }
+.lab-serial-live { color: #1e7a46; }
+.lab-dock-tab-on .lab-serial-live { color: #7ee2a8; }
+.lab-serial-stale { color: var(--burgundy); }
+.lab-dock-tab-on .lab-serial-stale { color: #ffb3c0; }
+.lab-serial-unknown { color: #a89a7a; }
+.lab-dock-body {
+  max-height: min(68svh, 760px);
+  overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain; scrollbar-gutter: stable;
+  touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch;
+}
+.lab-dock-more {
+  display: inline-flex; align-items: center; min-height: 36px;
+  padding: 0 12px; border-radius: 9999px;
+  background: #ffffff; border: 1px solid #d8cfb8; color: #4a4232;
+  font-size: 12.5px; font-weight: 750; cursor: pointer;
+}
+.lab-dock-more:hover { background: #fff8e7; color: var(--navy); }
+.lab-dock-more-on { background: #fff3cf; border-color: var(--gold); color: var(--navy2); }
+.lab-serial-state {
+  display: inline-flex; align-items: center; min-height: 30px;
+  padding: 2px 12px; border-radius: 9999px;
+  font-size: 12.5px; font-weight: 850;
+}
+.lab-serial-state-live { background: #eaf7ee; color: #14632f; border: 1px solid #bfe3cc; }
+.lab-serial-state-stale { background: #fdf0f0; color: var(--burgundy); border: 1px solid #e8b7be; }
+.lab-serial-state-unknown { background: var(--surface2); color: var(--navy); border: 1px solid var(--border); }
+@media (max-width: 639px) {
+  .lab-dock-tab { padding: 0 12px; font-size: 13.5px; }
+  .lab-dock-body { max-height: 72svh; }
+}
+
+/* Persistent, clearly visible scrollbars on every scroll region the
+   boss named: Components list, dock body (Sketch/Serial/Checks),
+   Serial log and sketch editor. */
+.lab-palette-scroll, .lab-dock-body {
+  scrollbar-width: auto;
+  scrollbar-color: #8a6d2f #f3ead2;
+}
+.lab-palette-scroll::-webkit-scrollbar,
+.lab-dock-body::-webkit-scrollbar { width: 12px; height: 12px; }
+.lab-palette-scroll::-webkit-scrollbar-track,
+.lab-dock-body::-webkit-scrollbar-track { background: #f3ead2; border-radius: 8px; }
+.lab-palette-scroll::-webkit-scrollbar-thumb,
+.lab-dock-body::-webkit-scrollbar-thumb {
+  background: #8a6d2f; border-radius: 8px;
+  border: 2px solid #f3ead2; background-clip: padding-box;
+}
+.lab-palette-scroll::-webkit-scrollbar-thumb:hover,
+.lab-dock-body::-webkit-scrollbar-thumb:hover { background: #6e5622; }
+
+/* ===== UX SATISFACTION PASS (boss 2026-12-20 10:54/10:56 IST) =====
+   Mobile + system equally: bench biggest, sheets never cover the
+   whole bench permanently, visible scrollbars, no truncation traps. */
+
+/* Always-visible scrollbar thumb overlay */
+.lab-scrollthumb-track {
+  position: absolute; top: 6px; bottom: 6px; right: 3px; width: 12px;
+  border-radius: 999px; background: rgba(122,90,20,.14);
+  z-index: 6; pointer-events: none;
+}
+.lab-scrollthumb {
+  position: absolute; left: 1px; right: 1px; border-radius: 999px;
+  background: #8a6d1f; border: 1px solid #6e5614;
+  box-shadow: 0 1px 4px rgba(60,45,5,.35);
+  pointer-events: auto; cursor: grab; touch-action: none;
+}
+.lab-scrollthumb:active { cursor: grabbing; background: var(--navy); }
+.lab-dock-bodywrap { position: relative; }
+.lab-dock-body { padding-right: 14px !important; }
+.lab-palette-scroll { padding-right: 8px; }
+
+/* Mentor INPUT/BRAIN/OUTPUT: never break a word in the middle */
+.lab-io-box { overflow-wrap: normal; word-break: normal; hyphens: none; line-height: 1.25; }
+
+/* Status line: wrap to 2 lines instead of truncating the message */
+.lab-status {
+  white-space: normal; overflow: hidden; text-overflow: clip;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+
+/* Phone/tablet: Parts, Mentor, Sketch·Serial·Checks are bottom
+   sheets above the game bar — bench stays visible behind/above,
+   clear ✕ close, never a page-scroll treasure hunt. */
+@media (max-width: 1023px) {
+  .lab-palette {
+    position: fixed; left: 8px; right: 8px; z-index: 47;
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    max-height: 64svh; border-radius: 20px;
+    box-shadow: 0 -10px 36px rgba(60,45,5,.30);
+  }
+  .lab-palette-card { max-height: 64svh; }
+  .lab-palette-scroll { max-height: calc(64svh - 132px); }
+  .lab-mentor-wrap {
+    position: fixed; left: 8px; right: 8px; z-index: 47;
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    max-height: 68svh; overflow-y: auto; overscroll-behavior: contain;
+    border-radius: 20px; box-shadow: 0 -10px 36px rgba(10,20,50,.38);
+    background: var(--surface);
+  }
+  .lab-dock[data-panel-mode="open"] {
+    position: fixed; left: 8px; right: 8px; z-index: 47;
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    max-height: 62svh; display: flex; flex-direction: column;
+    box-shadow: 0 -10px 36px rgba(60,45,5,.30);
+  }
+  .lab-dock[data-panel-mode="open"] .lab-dock-bodywrap { min-height: 0; flex: 1 1 auto; display: flex; }
+  .lab-dock[data-panel-mode="open"] .lab-dock-body { max-height: none; flex: 1 1 auto; }
+  .lab-dock-hint { display: none; }
+  .lab-dock-tab { min-height: 48px; padding: 0 14px; }
+}
+
+/* Phone portrait: compact chrome so the WHOLE bench + game bar fit
+   without page scrolling; rotate hint stays, never blocks. */
+@media (max-width: 639px) and (orientation: portrait) {
+  .lab-bar { gap: 5px; padding: 5px 8px; }
+  .lab-brand { gap: 6px; }
+  .lab-crest { width: 30px; height: 30px; }
+  .lab-title { font-size: 14px; }
+  .lab-subtitle { display: none; }
+  .lab-bar .lab-btn { min-height: 44px; padding: 0 11px; font-size: 13.5px; }
+  .lab-quest { padding: 6px 10px; margin-bottom: 6px; }
+  .lab-quest-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+  .lab-quest-mentor { min-height: 44px; }
+  .lab-bench-tools { gap: 5px; }
+  .lab-bench-tools .lab-btn, .lab-bench-tools button { min-height: 44px; }
+  .lab-status { font-size: 12.5px; }
+  .lab-bench-table-wrap { height: calc(100svh - 356px); min-height: 300px; }
+  .lab-gamebar button { min-height: 56px; font-size: 14px; }
+  .lab-gamebar .lab-gamebar-run { font-size: 17px; }
+}
+/* Phone landscape: bench hero, slim chrome, sheets above game bar */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
+  .lab-bench-table-wrap { height: calc(100svh - 196px); min-height: 200px; }
+  .lab-palette, .lab-mentor-wrap { bottom: calc(78px + env(safe-area-inset-bottom, 0px)); max-height: calc(100svh - 96px); }
+  .lab-palette-card { max-height: calc(100svh - 96px); }
+  .lab-palette-scroll { max-height: calc(100svh - 228px); }
+  .lab-dock[data-panel-mode="open"] { bottom: calc(78px + env(safe-area-inset-bottom, 0px)); max-height: calc(100svh - 96px); }
+  .lab-bar .lab-btn { min-height: 40px; }
+  .lab-gamebar button { min-height: 50px; }
+}
+@media (max-width: 639px) and (orientation: portrait) {
+  .lab-quest { flex-wrap: wrap; row-gap: 4px; }
+  .lab-quest-text { white-space: normal; overflow: visible; text-overflow: clip; flex: 1 1 130px; line-height: 1.25; }
+  .lab-quest-stars { font-size: 14px; }
+}
+
+/* ===== RIGHT-PANEL TABS + CALM LABELS + NO SCROLL TRAPS
+   (boss 2026-12-20 11:13/11:15 IST, Lesson #17 desktop first) ===== */
+
+/* Scrolling everywhere: one scroll region per panel, wheel chains
+   to the page at the panel end (never stuck), visible scrollbars.
+   Modals keep contained overscroll so the page behind stays put. */
+.panel-scroll { overscroll-behavior-y: auto; }
+.lab-modal { overscroll-behavior: contain; scrollbar-width: auto; scrollbar-color: #8a6d2f #f3ead2; }
+.lab-palette-scroll, .lab-dock-body, .lab-mentor-panel .panel-scroll,
+.lab-footer-drawer, .lab-modal {
+  scrollbar-width: auto; scrollbar-color: #8a6d2f #f3ead2;
+}
+.lab-palette-scroll::-webkit-scrollbar, .lab-dock-body::-webkit-scrollbar,
+.lab-mentor-panel .panel-scroll::-webkit-scrollbar,
+.lab-footer-drawer::-webkit-scrollbar, .lab-modal::-webkit-scrollbar { width: 12px; height: 12px; }
+.lab-palette-scroll::-webkit-scrollbar-track, .lab-dock-body::-webkit-scrollbar-track,
+.lab-mentor-panel .panel-scroll::-webkit-scrollbar-track,
+.lab-footer-drawer::-webkit-scrollbar-track, .lab-modal::-webkit-scrollbar-track { background: #f3ead2; border-radius: 8px; }
+.lab-palette-scroll::-webkit-scrollbar-thumb, .lab-dock-body::-webkit-scrollbar-thumb,
+.lab-mentor-panel .panel-scroll::-webkit-scrollbar-thumb,
+.lab-footer-drawer::-webkit-scrollbar-thumb, .lab-modal::-webkit-scrollbar-thumb {
+  background: #8a6d2f; border-radius: 8px; border: 2px solid #f3ead2; background-clip: padding-box;
+}
+.lab-footer-drawer { overflow-y: auto; overscroll-behavior: contain; }
+
+/* Right panel: Sketch·Serial·Checks strip on TOP of Mentor; opening
+   a tab fills the Mentor area beside the running project. */
+.lab-right-wrap { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.lab-right-wrap .lab-dock { order: -1; flex: none; margin-top: 0; }
+.lab-right-wrap .lab-dock-open {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
+}
+.lab-right-wrap .lab-dock-head { flex: none; min-height: 48px; padding: 5px 6px; }
+.lab-right-wrap .lab-dock-tab { min-height: 40px; padding: 0 12px; font-size: 13.5px; }
+.lab-right-wrap .lab-dock-close { margin-left: auto; min-height: 40px; padding: 0 10px; }
+.lab-right-wrap .lab-dock-bodywrap { flex: 1 1 auto; min-height: 0; }
+.lab-right-wrap .lab-dock-body {
+  height: 100%; max-height: none; overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior-y: auto; touch-action: pan-y;
+}
+.lab-mentor-holder { flex: 1 1 auto; min-height: 0; display: flex; }
+.lab-mentor-holder.hidden { display: none; }
+.lab-mentor-holder > * { flex: 1 1 auto; min-width: 0; }
+.lab-right-wrap .lab-mentor-panel { height: 100% !important; max-height: 100%; position: static !important; }
+@media (min-width: 1024px) {
+  .lab-right-wrap {
+    position: sticky; top: 64px;
+    height: calc(100svh - 118px); max-height: calc(100svh - 118px);
+    overflow: visible;
+  }
+}
+/* Phone/tablet: right panel is one bottom sheet above the game bar;
+   Mentor or Sketch/Serial/Checks inside it, bench stays visible. */
+@media (max-width: 1023px) {
+  .lab-right-wrap {
+    position: fixed; left: 8px; right: 8px; z-index: 47;
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    height: min(72svh, 680px); max-height: min(72svh, 680px);
+    overflow: hidden; border-radius: 20px;
+    box-shadow: 0 -10px 36px rgba(10,20,50,.38); background: var(--surface);
+    padding: 6px;
+  }
+  .lab-right-wrap .lab-dock[data-panel-mode="open"] {
+    position: static; left: auto; right: auto; bottom: auto;
+    max-height: none; box-shadow: none;
+  }
+  .lab-right-wrap .lab-dock-tab { min-height: 44px; }
+}
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
+  .lab-right-wrap {
+    bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+    height: calc(100svh - 96px); max-height: calc(100svh - 96px);
+  }
+}
+
+/* Cream editor / Serial: no black screen, no inner scroll trap. */
+.lab-editor { background: #fffdf4; }
+.lab-editor-input { overflow: hidden !important; }
+.lab-serial-log { min-height: 180px; }
+.lab-code-live { margin-left: 6px; font-size: 11px; font-weight: 850; color: #14632f; }
+
+/* Slim Checks pill in the bench toolbar — nothing covers the bench. */
+.lab-checks-pill {
+  display: inline-flex; align-items: center; min-height: 40px;
+  padding: 0 14px; border-radius: 9999px; font-size: 13px; font-weight: 850;
+  cursor: pointer; white-space: nowrap;
+}
+.lab-checks-pill-good { background: #eaf7ee; border: 1px solid #1e7a46; color: #14632f; }
+.lab-checks-pill-good:hover { background: #d8f0e0; }
+.lab-checks-pill-bad { background: #fdf0f0; border: 1px solid var(--burgundy); color: var(--burgundy); }
+.lab-wire-legend {
+  display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px;
+  padding: 8px 10px; border-radius: 12px; background: var(--surface2);
+  border: 1px solid var(--border); font-size: 12.5px; font-weight: 700; color: var(--dim);
+}
+.lab-legend { display: none !important; }
+
+/* Pin/part letters: tiny plain text beside the pin, cream halo for
+   readability over wires — no pill boxes covering the circuit. */
+.lab-name-pill, .lab-pin-pill {
+  background: transparent; border: none; box-shadow: none;
+  padding: 0 2px; line-height: 1.15; color: #26221a;
+  text-shadow: 0 0 3px #fffdf0, 0 0 3px #fffdf0, 1px 1px 2px #fffdf0, -1px -1px 2px #fffdf0;
+}
+.lab-board-title-pill { background: transparent; border: none; color: var(--navy); }
+.lab-name-pill { font-weight: 750; }
+
+/* Components: compact category rows, left panel in place. */
+.lab-palette-scroll > div { margin-top: 2px; }
+.lab-palette h3 > button { min-height: 40px; height: 40px; padding-top: 0; padding-bottom: 0; }
+
+/* Status: one clean line, short text, no truncation trap. */
+.bench-tools .lab-status {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  display: block; -webkit-line-clamp: unset;
+}
+@media (max-width: 639px) {
+  .bench-tools .lab-status { white-space: normal; }
+}
+
+/* Components P0 (boss 11:22 IST): no floating More-parts pill, one
+   native visible scrollbar inside the left panel, compact rows. */
+.lab-palette-fade { display: none !important; }
+.lab-scrollthumb-track { display: none !important; }
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .lab-palette-card { padding: 8px; }
+  .lab-tile-name { font-size: 12px; }
+}
+
+/* Display readability: live callout + enlarged view (boss 11:23 IST) */
+.lab-display-callout {
+  position: absolute; z-index: 18; transform: translateX(-50%);
+  min-width: 168px; max-width: 220px; padding: 7px 10px 8px;
+  border-radius: 12px; border: 2px solid #14532d;
+  background: #03140a; color: #5dff9d; text-align: left;
+  box-shadow: 0 8px 22px rgba(3,20,10,.45); cursor: pointer;
+}
+.lab-display-callout-head {
+  display: block; font-size: 11px; font-weight: 850; letter-spacing: .04em;
+  color: #bbf7d0; margin-bottom: 3px; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.lab-display-callout-line {
+  display: block; font-family: ui-monospace, monospace;
+  font-size: 14px; font-weight: 700; line-height: 1.35;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lab-display-big {
+  margin-top: 12px; padding: 20px 18px; border-radius: 16px;
+  border: 3px solid #14532d; background: #03140a; color: #5dff9d;
+  font-family: ui-monospace, monospace; font-size: clamp(20px, 6vw, 30px);
+  font-weight: 700; line-height: 1.45; min-height: 150px;
+}
+.lab-display-big span { display: block; overflow-wrap: anywhere; }
+
+/* ===== REFERENCE STANDARD (boss 7:52 AM Lesson #11, re-sent 11:24)
+   Same as previous, better working: full white-pill toolbar on
+   desktop, Separate/Bigger in bench toolbar, 2-column Components
+   tiles with 360 badges + specs, checks line below bench. ===== */
+.lab-search-label { display: block; font-size: 13px; font-weight: 800; color: var(--navy); margin-bottom: 4px; }
+.lab-expand-row { display: flex; gap: 8px; margin-top: 8px; flex: none; }
+.lab-expand-row button {
+  flex: 1; min-height: 42px; border-radius: 9999px; cursor: pointer;
+  background: #ffffff; border: 1px solid #d8cfb8; color: #26221a;
+  font-size: 13.5px; font-weight: 750;
+}
+.lab-expand-row button:hover { background: #fff8e7; border-color: var(--gold); color: var(--navy); }
+.lab-palette-help { white-space: normal !important; line-height: 1.35; }
+.lab-separate-btn {
+  display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px;
+  border-radius: 9999px; background: #111111; border: 1px solid #111111;
+  color: #ffffff; font-size: 13.5px; font-weight: 800; cursor: pointer; white-space: nowrap;
+}
+.lab-separate-btn:hover { background: #262626; }
+.lab-checks-summary {
+  margin-top: 6px; padding: 7px 12px; max-height: none; overflow: visible;
+  border: 1px solid var(--border);
+}
+.lab-checks-summary p { display: inline; margin-left: 8px; }
+@media (min-width: 1280px) {
+  /* Full reference toolbar: Settings/Reset/Sound/1x visible, no Tools */
+  .lab-top .lab-head-secondary { display: inline-flex !important; }
+  .lab-top .lab-speed { display: inline-flex !important; align-items: center; }
+  .lab-header-more-wrap { display: none !important; }
+  .lab-break { display: none !important; }
+  .lab-bar { flex-wrap: nowrap; gap: 6px; }
+  .lab-bar .lab-btn { padding: 0 13px; font-size: 13.5px; white-space: nowrap; }
+  .lab-brand { flex: 0 1 auto; min-width: 0; }
+  .lab-subtitle { white-space: nowrap; }
+  /* 2-column Components tiles like the reference */
+  .lab-tile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .lab-tile { position: relative; min-height: 0; }
+  .lab-tile-main { display: flex; flex-direction: column; width: 100%; padding: 6px; }
+  .lab-tile-add { display: flex; flex-direction: column; align-items: stretch; gap: 4px; text-align: left; width: 100%; }
+  .lab-tile-art { width: 100%; padding: 0; }
+  .lab-tile-art > svg { width: 100%; height: 52px; }
+  .lab-tile-name { font-size: 12.5px; line-height: 1.2; }
+  .lab-tile-spec { font-size: 11px; line-height: 1.25; }
+  .lab-tile-variant { margin-top: 4px; }
+  .lab-tile-variant select { width: 100%; height: 32px; min-height: 32px; font-size: 12px; }
+  .lab-tile-side {
+    position: absolute; top: 4px; right: 4px; width: auto; border: none;
+    background: transparent !important; flex-direction: row; gap: 4px;
+  }
+  .lab-tile-360 {
+    min-height: 34px; min-width: 42px; padding: 0 7px; border-radius: 9999px;
+    background: #111111; color: #ffffff !important; font-size: 11.5px; font-weight: 850;
+    box-shadow: 0 3px 8px rgba(0,0,0,.3);
+  }
+  .lab-tile-drag { display: none !important; }
+}
+@media (max-width: 1279px) {
+  .lab-separate-btn { display: none; }
+}
+
+/* Pin letters/names: NO background, colourful text on the bench
+   (boss 11:25 IST, like previous tiny red D8/VCC/SDA). */
+.lab-name-pill, .lab-pin-pill {
+  background: transparent !important; border: none !important;
+  box-shadow: none !important; border-radius: 0 !important;
+  text-shadow: 0 0 2px #fffdf0, 0 0 2px #fffdf0;
+}
+.lab-name-pill { color: var(--navy); font-weight: 800; }
+.lab-board-title-pill { color: var(--navy); }
+.lab-pin-pill { color: #7a1e2b; font-weight: 800; }
+
+/* Lesson #11 previous-reference composition (boss 11:24 IST):
+   one bench-toolbar row, Separate black, status + sensor +
+   Circuit checks visible below the bench on desktop. */
+.lab-separate-btn { background: #111 !important; color: #fff !important; border-color: #111 !important; }
+.lab-status-bar {
+  display: block; position: static !important; transform: none !important;
+  flex: none; max-width: none; margin: 4px 2px 0; padding: 5px 12px;
+  border-radius: 9999px; background: #fffdf4; border: 1px solid var(--border);
+  font-size: 12.5px; font-weight: 700; color: var(--navy);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+@media (min-width: 1280px) {
+  .bench-tools { flex-wrap: nowrap !important; }
+  .bench-tools > h2 { max-width: 185px !important; flex: 0 1 auto; }
+  .bench-tools > button, .bench-tools .lab-bench-more-wrap > button {
+    padding: 0 10px; font-size: 13px; white-space: nowrap; flex: none;
+  }
+  .bench-tools .lab-separate-btn { order: 5; }
+  .bench-tools .lab-bench-more-wrap { order: 6; }
+  .bench-tools .lab-see-whole { order: 7; }
+  .bench-tools .lab-zoom-pct { order: 8; flex: none; }
+  .bench-tools .lab-bigger-btn { order: 9; }
+  .bench-tools .lab-checks-pill { order: 10; }
+  .lab-bench-table-wrap { max-height: calc(100dvh - 318px); min-height: 360px; }
+  .lab-checks-summary { height: 36px; max-height: 36px; margin-top: 4px; }
+}
+
+/* Bench title + Checks pill never squeezed out of the toolbar row. */
+@media (min-width: 1280px) {
+  .bench-tools > h2 { flex: 0 0 148px; width: 148px; max-width: 148px !important; }
+  .bench-tools .lab-checks-pill { flex: none; white-space: nowrap; }
+  .bench-tools > button { padding: 0 8px; }
+}
+
+/* Checks pill fits the one toolbar row at 1280-1500px. */
+@media (min-width: 1280px) and (max-width: 1500px) {
+  .bench-tools > h2 { flex-basis: 118px; width: 118px; max-width: 118px !important; }
+  .bench-tools > button, .bench-tools .lab-bench-more-wrap > button { padding: 0 7px; font-size: 12.5px; }
+  .bench-tools .lab-checks-pill { font-size: 12.5px; padding: 0 9px; }
+}
+
+/* Sketch code scrolling (boss 11:30 IST): the cream editor itself
+   scrolls smoothly (wheel/trackpad/touch/scrollbar), gutter moves
+   with the code, and at the end scroll chains to the panel. */
+.lab-editor {
+  max-height: min(62dvh, 640px); overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: auto; scrollbar-width: thin;
+  scrollbar-color: #b8a678 #fffdf4; -webkit-overflow-scrolling: touch;
+}
+.lab-editor::-webkit-scrollbar { width: 12px; }
+.lab-editor::-webkit-scrollbar-thumb { background: #b8a678; border-radius: 8px; border: 2px solid #fffdf4; }
+.lab-editor::-webkit-scrollbar-track { background: #fffdf4; }
+.lab-mentor-head .lab-mentor-kicker, .lab-mentor-head p:first-child {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* Deep-fix: pin/part ink only — no halo, no shadow, no background. */
+.lab-name-pill, .lab-pin-pill { text-shadow: none !important; }
+
+@media (min-width: 1280px) and (max-width: 1500px) {
+  .bench-tools > h2 { flex-basis: 92px; width: 92px; max-width: 92px !important; }
+}
+
+/* ===== SIMPLE LIKE REFERENCE (boss 11:40 IST) =====
+   Same calm familiar layout; only confusion removed. */
+.lab-mentor-next {
+  margin-top: 7px; padding: 7px 11px; border-radius: 9999px;
+  background: var(--gold-soft); color: #0b1e42;
+  font-size: 13.5px; font-weight: 850; line-height: 1.3;
+}
+.lab-status-bar {
+  white-space: normal !important; overflow: visible !important;
+  text-overflow: clip !important; border-radius: 14px;
+  text-align: center;
+}
+.lab-view-chip { display: none !important; }
+.lab-checks-summary { height: auto !important; max-height: none !important; white-space: normal; overflow: visible; line-height: 1.35; }
+.lab-checks-summary strong, .lab-checks-summary span, .lab-checks-summary p { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
+
+/* ===== SKETCH SCROLL + COMPONENTS DEFAULTS + OWN CIRCUIT
+   (boss 11:47 IST My Circuit screenshot) ===== */
+/* Sketch: the cream editor ITSELF scrolls inside — one scroller.
+   Textarea overflow auto both ways, gutter/highlight synced in JS,
+   overscroll contain so wheel/touch never pans the bench or page. */
+.lab-editor {
+  height: clamp(250px, 46dvh, 520px); max-height: none;
+  overflow: hidden; position: relative; min-height: 0;
+}
+.lab-editor-gutter { flex: none; min-width: 40px; padding-top: 12px; padding-bottom: 12px; }
+.lab-editor-gutter-inner { padding-bottom: 40vh; will-change: transform; }
+.lab-editor-highlight { padding-top: 12px; padding-bottom: 40vh; tab-size: 2; }
+.lab-editor-input {
+  overflow: auto !important; overscroll-behavior: contain;
+  touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch;
+  scrollbar-gutter: stable; scrollbar-width: auto;
+  scrollbar-color: #8a6d2f #f3ead2; tab-size: 2;
+  padding-top: 12px; padding-bottom: 40vh; outline: none;
+}
+.lab-editor-input:focus-visible { outline: 3px solid var(--burgundy); outline-offset: -3px; }
+.lab-editor-input::-webkit-scrollbar { width: 12px; height: 12px; }
+.lab-editor-input::-webkit-scrollbar-track { background: #f3ead2; }
+.lab-editor-input::-webkit-scrollbar-thumb {
+  background: #8a6d2f; border-radius: 8px; border: 2px solid #f3ead2;
+  background-clip: padding-box;
+}
+@media (max-width: 1023px) { .lab-editor { height: clamp(220px, 42dvh, 440px); } }
+
+/* Components defaults: sticky category header, search clear/count,
+   variant text never truncated, equal tiles, expand state visible. */
+.lab-palette-scroll h3 {
+  position: sticky; top: 0; z-index: 3; background: var(--surface);
+  margin: 0 -2px; padding: 0 2px;
+}
+.lab-search-wrap { position: relative; display: block; }
+.lab-search-wrap input { padding-right: 48px; min-height: 44px; }
+.lab-search-clear {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  width: 40px; height: 40px; border-radius: 9999px; border: none;
+  background: #f3ead2; color: var(--navy); font-weight: 850; cursor: pointer;
+}
+.lab-search-count { display: block; margin-top: 4px; font-size: 12.5px; font-weight: 750; color: var(--dim); }
+.lab-expand-row button:disabled { opacity: .45; cursor: default; }
+.lab-expand-row button[aria-pressed="true"] { background: #fff3cf; border-color: var(--gold); color: var(--navy2); }
+.lab-tile { break-inside: avoid; height: 100%; }
+.lab-tile-variant select, .tile-variant-select {
+  min-height: 40px; font-size: 12px; padding-left: 6px; padding-right: 22px;
+  text-overflow: clip; white-space: nowrap;
+}
+@media (min-width: 1280px) {
+  .lab-tile-grid { align-items: stretch; }
+  .lab-tile-main { height: 100%; }
+  .lab-tile-variant { margin-top: auto; padding-top: 4px; }
+}
+
+/* Own circuit: warning one slim row, live controls one chip row. */
+.lab-bench-table-wrap .lab-problem-alert, .lab-problem-alert {
+  height: auto !important; max-height: 42px !important; min-height: 0;
+  padding-top: 3px; padding-bottom: 3px; flex-wrap: nowrap !important;
+}
+.lab-problem-alert strong {
+  white-space: nowrap !important; overflow: hidden !important;
+  text-overflow: ellipsis !important; display: block !important;
+  -webkit-line-clamp: unset !important; font-size: 13px;
+}
+.lab-problem-alert button { min-height: 36px; }
+.lab-live-controls {
+  flex-wrap: nowrap !important; overflow-x: auto; overflow-y: hidden;
+  max-height: none; scrollbar-width: thin; scrollbar-color: #8a6d2f #f3ead2;
+  -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
+}
+.lab-live-controls > label { flex: 0 0 235px; min-width: 235px; }
+.lab-live-controls > button { flex: none; }
+.lab-live-controls > p { flex: 0 0 auto; white-space: nowrap; }
+/* Variant selector: full text fits the tile (ESP32 DevKit, ATtiny85 USB) */
+.lab-tile-variant select, .tile-variant-select {
+  font-size: 11px !important; padding-left: 5px !important; padding-right: 15px !important;
+  letter-spacing: -0.1px;
+}
+
+/* ===== COMPONENTS: COMMON + VARIANT POPOVER (2026-12-20) =====
+   Functional clean-room behaviour in the familiar cream layout:
+   Common 12 first, categories expanded, sticky search/head, two
+   thumbnail tiles per row, grey variant under each name. */
+.lab-palette-head, .lab-palette-help, .lab-palette-search, .lab-expand-row {
+  flex: none;
+}
+.lab-palette-total {
+  margin-top: 1px; font-size: 12px; line-height: 1.2;
+  font-weight: 750; color: var(--dim); white-space: nowrap;
+}
+.lab-common-parts { margin-top: 2px; }
+.lab-common-heading {
+  position: sticky; top: 0; z-index: 4;
+  display: flex; align-items: center; justify-content: space-between;
+  min-height: 40px; margin: 0 -2px; padding: 0 6px;
+  background: var(--surface); color: var(--burgundy);
+  font-size: 12px; font-weight: 900; letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.lab-common-heading > span:last-child {
+  min-width: 28px; padding: 2px 7px; border-radius: 9999px;
+  background: #fff3cf; color: var(--navy); text-align: center;
+  letter-spacing: 0;
+}
+.lab-tile-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px; align-items: stretch;
+}
+.lab-tile { min-height: 118px; height: 100%; }
+.lab-tile-main { display: flex; flex-direction: column; width: 100%; height: 100%; padding: 6px; }
+.lab-tile-add {
+  display: flex; flex: 1; flex-direction: column; align-items: stretch;
+  gap: 4px; width: 100%; min-height: 106px; padding: 0;
+  border: 0; background: transparent; color: inherit; text-align: left;
+  cursor: pointer; touch-action: pan-y;
+}
+.lab-tile-art { width: 100%; padding: 0; overflow: hidden; border-radius: 8px; }
+.lab-tile-art > svg { display: block; width: 100%; height: 52px; }
+.lab-tile-name { min-height: 30px; font-size: 12.5px; line-height: 1.2; }
+.lab-tile-variant-text {
+  display: flex; align-items: center; gap: 5px; margin-top: 2px;
+  color: #6b7280; font-size: 12px; font-weight: 650; line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.lab-wire-dot {
+  flex: none; width: 12px; height: 12px; border-radius: 9999px;
+  border: 1px solid rgba(11, 30, 66, .35);
+}
+.lab-wire-tile { padding: 6px; }
+.lab-tile-side {
+  position: absolute; top: 4px; right: 4px; z-index: 2;
+  width: auto; border: none !important; background: transparent !important;
+  flex-direction: row; gap: 4px;
+}
+.lab-tile-360, .lab-tile-drag {
+  min-height: 34px; min-width: 42px; padding: 0 7px;
+  border: none; border-radius: 9999px; cursor: pointer;
+  font-size: 11.5px; font-weight: 850;
+  box-shadow: 0 3px 8px rgba(0,0,0,.3);
+}
+.lab-tile-360 { background: #111111; color: #ffffff !important; }
+.lab-tile-drag {
+  min-width: 34px; background: #ffffff; color: var(--navy) !important;
+  border: 1px solid var(--border) !important;
+}
+@media (min-width: 1024px) and (max-width: 1279px) {
+  /* The 220px rail is too narrow for two readable tiles. */
+  .lab-tile-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 1280px) {
+  .lab-tile-drag { display: none !important; }
+}
+
+.lab-variant-backdrop {
+  position: fixed; inset: 0; z-index: 90;
+  display: grid; place-items: center; padding: 12px;
+  background: rgba(11, 30, 66, .30);
+}
+.lab-variant-popover {
+  width: min(430px, 100%); max-height: calc(100dvh - 24px);
+  overflow-y: auto; overscroll-behavior: contain;
+  padding: 14px; border: 1px solid #d8cfb8; border-radius: 18px;
+  background: #fffdf4; color: #26221a;
+  box-shadow: 0 24px 60px rgba(11, 30, 66, .32);
+}
+.lab-variant-art {
+  flex: none; width: 82px; height: 60px; overflow: hidden;
+  border-radius: 10px; background: #fff8e7;
+}
+.lab-variant-art > svg { display: block; width: 100%; height: 100%; }
+.lab-variant-close {
+  flex: none; width: 40px; height: 40px; border-radius: 9999px;
+  border: 1px solid #d8cfb8; background: #ffffff; color: var(--navy);
+  font-weight: 900; cursor: pointer;
+}
+.lab-variant-options {
+  display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px;
+}
+.lab-variant-options button {
+  min-height: 40px; padding: 7px 12px; border-radius: 9999px;
+  border: 1px solid #d8cfb8; background: #ffffff; color: #26221a;
+  font-size: 13.5px; font-weight: 750; cursor: pointer;
+}
+.lab-variant-options button[aria-pressed="true"] {
+  border-color: var(--gold); background: #fff3cf; color: var(--navy2);
+  box-shadow: inset 0 0 0 1px var(--gold);
+}
+.lab-variant-custom { margin-top: 14px; }
+.lab-variant-custom label > span:first-child {
+  display: block; margin-bottom: 6px;
+  font-size: 13.5px; font-weight: 800; color: var(--navy);
+}
+.lab-variant-custom small { color: var(--dim); font-weight: 650; }
+.lab-variant-custom-row { display: flex; gap: 6px; }
+.lab-variant-custom-row input {
+  flex: 1; min-width: 0; min-height: 44px; padding: 8px 11px;
+  border: 1px solid #d8cfb8; border-radius: 12px;
+  background: #ffffff; color: #111111; font-size: 16px;
+}
+.lab-variant-custom-row button {
+  flex: none; min-height: 44px; padding: 8px 13px; border-radius: 9999px;
+  border: 1px solid #111111; background: #111111; color: #ffffff;
+  font-weight: 850; cursor: pointer;
+}
+.lab-variant-error {
+  margin-top: 7px; color: var(--burgundy);
+  font-size: 13px; font-weight: 750; line-height: 1.35;
+}
+.lab-variant-actions { display: flex; gap: 8px; margin-top: 16px; }
+.lab-variant-add, .lab-variant-360 {
+  min-height: 48px; padding: 10px 16px; border-radius: 9999px;
+  font-size: 15px; font-weight: 900; cursor: pointer;
+}
+.lab-variant-add {
+  flex: 1; border: 1px solid #111111; background: #111111; color: #ffffff;
+}
+.lab-variant-360 {
+  border: 1px solid #d8cfb8; background: #ffffff; color: var(--navy);
+}
+.lab-wire-colours {
+  display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px;
+}
+.lab-wire-colours button {
+  width: 44px; height: 44px; border-radius: 9999px;
+  border: 3px solid #ffffff; box-shadow: 0 0 0 1px #d8cfb8;
+  cursor: pointer;
+}
+.lab-wire-colours button[aria-pressed="true"] {
+  box-shadow: 0 0 0 3px var(--navy);
+}
+.lab-variant-popover button:focus-visible,
+.lab-variant-popover input:focus-visible,
+.lab-tile-add:focus-visible {
+  outline: 3px solid var(--burgundy); outline-offset: 2px;
+}
+@media (min-width: 1024px) {
+  .lab-variant-backdrop {
+    place-items: center start;
+    padding-left: clamp(230px, 25vw, 340px);
+  }
+}
+@media (max-width: 639px) {
+  .lab-variant-backdrop { place-items: end center; padding: 10px; }
+  .lab-variant-popover { width: 100%; }
+  .lab-variant-custom-row { flex-direction: column; }
+  .lab-variant-custom-row button { width: 100%; }
+}
+
+/* ===== PIN NAMES OUTSIDE + ONE DOWNWARD SCROLL (boss 2026-12-20
+   18:12 IST, My Circuit + Lesson #32 screenshots) =====
+   Pin names: outside the part, beside the exact pin, tick + ring
+   marking the pin (BoardLabels). Small navy/type pill, white text
+   like the approved 360 view (boss 18:17 IST).
+   Scroll: wherever you scroll down, the next content continues
+   DOWN in the same column — Components, Sketch, Serial, Checks,
+   Mentor, Projects and the page each have ONE natural vertical
+   scroll, visible scrollbar, no nested trap, no sideways jump. */
+.lab-name-pill {
+  background: transparent !important; border: none !important;
+  box-shadow: none !important; border-radius: 0 !important;
+  text-shadow: none !important; padding: 0 1px; line-height: 1.15;
+}
+.lab-label-leaders { position: absolute; inset: 0; pointer-events: none; }
+
+/* Components: one scroll; at its end the page continues down. */
+.lab-palette-scroll {
+  overscroll-behavior-y: auto; overflow-x: hidden;
+  scrollbar-width: auto; scrollbar-color: #8a6d2f #f3ead2;
+}
+/* Sketch: editor full height in the panel flow; panel is the one
+   vertical scroller, code lines then buttons below, in order. */
+.lab-editor {
+  height: auto; max-height: none; overflow: visible; position: relative;
+}
+.lab-editor-input {
+  overflow-x: auto !important; overflow-y: hidden !important;
+  overscroll-behavior-x: contain; overscroll-behavior-y: auto;
+  padding-bottom: 12px;
+}
+.lab-editor-gutter-inner, .lab-editor-highlight { padding-bottom: 12px; }
+.lab-editor-gutter { overflow: hidden; }
+/* Every panel scroller: visible scrollbar, chains down at the end
+   (modals/overlays keep contained overscroll above). */
+.panel-scroll, .lab-dock-body, .lab-page-scroll {
+  scrollbar-width: auto; scrollbar-color: #8a6d2f #f3ead2;
+}
+.panel-scroll::-webkit-scrollbar, .lab-page-scroll::-webkit-scrollbar {
+  width: 12px; height: 12px;
+}
+.panel-scroll::-webkit-scrollbar-track,
+.lab-page-scroll::-webkit-scrollbar-track {
+  background: #f3ead2; border-radius: 8px;
+}
+.panel-scroll::-webkit-scrollbar-thumb,
+.lab-page-scroll::-webkit-scrollbar-thumb {
+  background: #8a6d2f; border-radius: 8px;
+  border: 2px solid #f3ead2; background-clip: padding-box;
+}
+.lab-dock-body { overscroll-behavior-y: auto; overflow-x: hidden; }
+.lab-mentor-panel .panel-scroll { overscroll-behavior-y: auto; }
+.lab-projects-page { overscroll-behavior-y: auto; }
+/* Mentor: slim sticky head (title + Next); goal/modes/phases and
+   every step continue down in the same scroll below it. */
+.lab-mentor-controls { background: var(--navy); color: #ffffff; }
+/* Live sensor controls wrap down in flow — never a sideways strip
+   with half-cut sliders (My Circuit screenshot). */
+.lab-live-controls {
+  flex-wrap: wrap !important; overflow-x: visible; overflow-y: visible;
+  max-height: none;
+}
+.lab-live-controls > label { flex: 1 1 210px; min-width: min(210px, 100%); }
+/* Warning reads in full, wrapping down — never cut with … */
+.lab-bench-table-wrap .lab-problem-alert, .lab-problem-alert {
+  max-height: none !important; flex-wrap: wrap !important;
+}
+.lab-problem-alert strong {
+  white-space: normal !important; overflow: visible !important;
+  text-overflow: clip !important; line-height: 1.35;
+}
+
+/* Display readout strip: reserved area below the bench, in flow.
+   The old floating callout over the bench is gone for good. */
+.lab-display-callout { display: none !important; }
+.lab-display-readout {
+  flex: 1 1 260px; min-width: min(260px, 100%);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
+  padding: 7px 10px; border-radius: 12px;
+  background: #03140a; border: 2px solid #14532d; color: #5dff9d;
+}
+.lab-display-readout-head { font-size: 12px; font-weight: 850; color: #bbf7d0; }
+.lab-display-readout-lines {
+  flex: 1 1 140px; font-family: ui-monospace, monospace;
+  font-size: 15px; font-weight: 700; line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.lab-display-enlarge {
+  flex: none; min-height: 40px; padding: 6px 14px; border-radius: 9999px;
+  background: #14532d; color: #ffffff; border: 1px solid #22c55e;
+  font-size: 13px; font-weight: 850; cursor: pointer;
+}
+
+/* Pin names like the approved 360 view (boss 18:17 IST): small
+   navy pill, white text, outside the board, aligned rows. */
+.lab-pin-pill {
+  background: var(--pill-bg, #102a5c) !important; color: #ffffff !important;
+  border: none !important; border-radius: 999px !important;
+  box-shadow: 0 1px 4px rgba(10, 28, 64, .35) !important;
+  padding: 1px 6px !important; line-height: 1.25 !important;
+  white-space: nowrap;
+}
+
+/* Instruction law (boss 18:21 IST): say/order/warn BELOW the
+   bench, never overlaying board/components/wires. */
+.lab-wiring-hint {
+  position: static !important; transform: none !important;
+  max-width: 100% !important; box-shadow: none !important;
+}
+.lab-serial-strip { position: static !important; width: auto !important; }
+
+/* ===== Toolbar law (boss 18:39 IST): bench toolbar ALWAYS fully
+   visible and usable — nothing covers Zoom +/-, Separate, Arrange,
+   See whole, % or the Checks pill. Root cause: the warning banner
+   kept an old absolute overlay rule (top of the bench card) because
+   the later in-flow override was scoped to .lab-bench-table-wrap,
+   which the banner is not inside; and the >=1280px nowrap toolbar
+   overflowed sideways under the Sketch/Serial/Checks tabs.
+   Fix: warning is in-flow BELOW the bench (instruction law), the
+   toolbar row is reserved, wraps down instead of overflowing, and
+   sits above the bench surface. Desktop + mobile landscape. ===== */
+.lab-bench-card > .bench-tools {
+  position: relative; z-index: 6;
+  flex-wrap: wrap !important;
+  min-height: 44px; align-content: center; row-gap: 6px;
+  max-width: 100%;
+}
+.bench-tools > button, .bench-tools .lab-bench-more-wrap,
+.bench-tools .lab-zoom-pct, .bench-tools .lab-checks-pill { flex: none; }
+.bench-tools > h2 { flex: 0 1 auto; min-width: 0; }
+.lab-problem-alert {
+  position: static !important; inset: auto !important;
+  z-index: auto !important; height: auto !important;
+  max-height: none !important; margin-top: 8px;
+  box-shadow: none;
+}
+/* Right panel tabs stay in their own column, wrapping down —
+   never overlapping the bench toolbar row. */
+.lab-right-wrap, .lab-dock { min-width: 0; max-width: 100%; }
+.lab-dock-head, .lab-dock-head [role="tablist"] {
+  flex-wrap: wrap; min-width: 0; max-width: 100%;
+}
+@media (orientation: landscape) and (max-height: 600px) {
+  .lab-bench-card > .bench-tools { flex-wrap: wrap !important; min-height: 44px; }
+  .bench-tools > button, .bench-tools .lab-bench-more-wrap > button {
+    min-height: 44px;
+  }
+}
+
+/* Master-hunt L07: header/bench toolbar must never crop at projector
+   widths 1280–1500 — wrap to a second reserved row instead. */
+@media (min-width: 1280px) and (max-width: 1500px) {
+  .lab-bar { flex-wrap: wrap !important; row-gap: 6px; }
+  .lab-subtitle { white-space: normal !important; }
+  .bench-tools { flex-wrap: wrap !important; row-gap: 6px; }
+}
+
+/* One neat row law (boss 2026-12-20 19:03 IST): dense headers turn
+   pin pills vertical like real silkscreen, single aligned row
+   outside the board — never staggered scatter. */
+.lab-pin-pill-vertical {
+  writing-mode: vertical-rl;
+  padding: 6px 1px !important;
+  border-radius: 999px !important;
+}
+
+/* ===== Boss video fix (2026-12-20 evening): garbled OLED face,
+   badge overlap, slider label, cut-off panels =====
+   ROOT CAUSE of the garble: body letter-spacing:-0.005em computes
+   to -0.08px and inherits into the bench SVG, where 1px = 1 bench
+   unit — every glyph advance lost 0.08 units, crushing OLED lines,
+   sensor % badges, board titles and resistor values into each
+   other. SVG text must never inherit HTML letter-spacing. */
+svg text { letter-spacing: 0; }
+
+/* Whole layout fits the width at every desktop size: header wraps
+   whole buttons to a second row instead of cutting Code/Save off
+   the right edge (1024–1599px; one idle row only when it truly
+   fits), and no column may push past the viewport. */
+@media (min-width: 1024px) and (max-width: 1599px) {
+  .lab-bar { flex-wrap: wrap !important; row-gap: 6px; }
+  .bench-tools { flex-wrap: wrap !important; row-gap: 6px; }
+}
+.lab-shell, .lab-main, .lab-bar { max-width: 100%; }
+.lab-main > *, .lab-bench-card, .lab-palette, .lab-mentor-wrap,
+.lab-right-wrap, .lab-dock { min-width: 0; max-width: 100%; }
+.lab-bar .lab-btn { max-width: 100%; }
+
+/* Slider label never overlaps its track: the track keeps a real
+   minimum width and wraps below the label on a narrow bench
+   instead of sliding under the words. */
+.lab-live-controls label { flex-wrap: wrap; row-gap: 2px; }
+.lab-live-controls label > input[type="range"] {
+  flex: 1 1 170px; min-width: min(170px, 100%);
+}
+/* Mobile step pill must wrap inside the empty-bench card (Arena audit P1). */
+.lab-empty-steps { max-width: 100%; box-sizing: border-box; }
+@media (max-width: 640px) {
+  .lab-empty-steps { flex-wrap: wrap; white-space: normal; justify-content: center; row-gap: 4px; }
+}
+
+/* ===== Boss Fire-video fix (2026-12-20 evening): fit readable,
+   panels fit, labels attached =====
+   Bench taller so whole-circuit fit lands readable (70–90%)
+   instead of tiny on wide/short benches; side panels are capped
+   to the viewport and the page can never scroll sideways. */
+.lab-bench-table-wrap { height: min(78svh, 840px); }
+@media (min-width: 1280px) {
+  .lab-bench-table-wrap { max-height: calc(100dvh - 248px); }
+}
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .lab-bench-table-wrap { height: min(74svh, 720px); min-height: 420px; }
+  .lab-palette, .lab-mentor-wrap, .lab-right-wrap, .lab-dock {
+    max-width: 100%; overflow-x: hidden;
+  }
+}
+html, body, .lab-shell { overflow-x: clip; }
+.lab-main { width: 100%; max-width: min(1920px, 100vw); }
+
+/* ===== Full project name + panels fit (boss 2026-12-20 21:59 IST,
+   Mac screenshot: "#3 Electr…" truncated, left/right panels cut) =====
+   Root causes: the bench title was capped at 92px on 1280–1500px
+   screens with nowrap+ellipsis, and the header/bench toolbars used
+   nowrap rows whose whole buttons could push past the window edge.
+   Fix: the project name gets its own full-width row above the bench
+   buttons and wraps in full — never "…", at every width including
+   phone. Header and bench toolbars always wrap whole buttons down
+   instead of overflowing sideways, the brand title wraps instead of
+   ellipsising, and no panel column may exceed the viewport. */
+.lab-bench-card > .bench-tools { flex-wrap: wrap !important; }
+.bench-tools > h2.lab-project-name {
+  display: block !important;
+  flex: 1 1 100% !important;
+  width: auto !important;
+  max-width: 100% !important;
+  min-width: 0;
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
+  font-size: 16px;
+}
+@media (min-width: 1280px) {
+  /* Name row added above the buttons: give its height back from
+     the table cap so the bench bottom stays in view. */
+  .lab-bench-table-wrap { max-height: calc(100dvh - 284px); }
+}
+.lab-bar { flex-wrap: wrap !important; row-gap: 6px; max-width: 100%; }
+.lab-brand { min-width: 0; max-width: 100%; }
+.lab-brand-text { min-width: 0; }
+.lab-title {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere;
+}
+.lab-subtitle {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+.lab-bar .lab-btn, .lab-speed { max-width: 100%; }
+.lab-main {
+  width: 100%;
+  max-width: min(1920px, 100vw);
+  box-sizing: border-box;
+}
+.lab-main > *, .lab-palette, .lab-mentor-wrap, .lab-right-wrap,
+.lab-dock, .lab-bench-section, .lab-bench-card {
+  min-width: 0 !important;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.lab-palette, .lab-mentor-wrap, .lab-right-wrap, .lab-dock {
+  overflow-x: clip;
+}
+.lab-palette-card, .lab-mentor-panel { min-width: 0; max-width: 100%; }
+.lab-palette input[type="search"] { min-width: 0; width: 100%; box-sizing: border-box; }
+.lab-tile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .lab-tile-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.lab-tile, .lab-tile-main, .lab-tile-add { min-width: 0; max-width: 100%; }
+/* Mentor header kicker wraps in full — never "STD 3…". */
+.lab-mentor-head .lab-mentor-kicker, .lab-mentor-head p:first-child {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere;
+  letter-spacing: 0.06em;
+  line-height: 1.35;
+}
+.lab-dock-head, .lab-dock-head [role="tablist"] {
+  flex-wrap: wrap !important;
+  min-width: 0;
+  max-width: 100%;
+}
+html, body, .lab-shell { overflow-x: clip; }
+
+/* Boss video Lesson 21 fix (2026-12-20 night): selected-part card
+   lives BELOW the bench in flow (never a popup covering parts);
+   bench cursor is stable — grab everywhere on the bench, grabbing
+   while dragging, crosshair only while wiring — so crossing pins /
+   wires / parts never flickers the cursor. */
+.lab-part-card { backdrop-filter: none; }
+.lab-bench-table:active, .lab-bench-table:active * { cursor: grabbing !important; }
+
+/* Drag frames stay cheap on phones: no backdrop blur / SVG drop
+   shadows while a part is moving; idle look unchanged on drop. */
+.lab-dragging * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+.lab-dragging svg [filter] { filter: none !important; }
+
+/* ===== Labels + Mentor Next fix (boss 2026-12-21, 25 browser) =====
+   Mentor Back/Next live in a pinned footer below the Mentor scroll:
+   always visible/tappable on small viewports, never covered by the
+   phone game bar or buried under long step content. The sheet sits
+   above the game bar; the footer adds its own safe padding. */
+.lab-mentor-footer {
+  flex: none; display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  background: #fffaf0; border-top: 2px solid var(--gold);
+  box-shadow: 0 -6px 18px rgba(93, 22, 32, 0.14); z-index: 12;
+}
+.lab-mentor-footer > button { min-height: 52px; font-size: 16px; }
+/* Short/small viewports: compact Mentor chrome so the step itself
+   (not only controls) is visible above the pinned Next footer. */
+@media (max-width: 1023px) and (max-height: 760px) {
+  .lab-mentor-head { padding-top: 6px; padding-bottom: 6px; }
+  .lab-mentor-controls button { min-height: 40px; }
+  .lab-mentor-next { margin-top: 5px; padding: 5px 10px; font-size: 13px; }
+}
+/* Empty-bench starter card: never clipped behind the fixed game
+   bar on short phones — it caps to the bench box and scrolls
+   inside itself; crest/steps shrink so Projects stays visible. */
+.lab-empty-overlay {
+  max-height: calc(100% - 16px); overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (max-width: 639px) and (max-height: 800px) {
+  .lab-empty-overlay { padding-top: 12px; padding-bottom: 12px; }
+  .lab-empty-crest { width: 36px; height: 36px; }
+  .lab-empty-steps { font-size: 12px; }
+}
+/* Painted label rect = planned rect (BoardLabels measured text):
+   border-box everywhere, no inherited letter-spacing drift. */
+.lab-name-pill, .lab-pin-pill { box-sizing: border-box; letter-spacing: 0; }
+
+/* Opening page both fixes visible (boss 2026-12-21): desktop Mentor
+   column fits the opening viewport so pinned Back/Next footer shows
+   without scrolling; phone starter card top-aligns compact above
+   the fixed game bar with Projects/Add parts fully visible. */
+@media (min-width: 1024px) {
+  .lab-right-wrap {
+    height: calc(100svh - 208px) !important;
+    max-height: calc(100svh - 208px) !important;
+    min-height: 440px;
+  }
+}
+@media (max-width: 639px) {
+  .lab-empty-overlay {
+    top: 8px !important;
+    transform: translateX(-50%) !important;
+    max-height: calc(100% - 196px);
+    padding: 10px 14px !important;
+  }
+  .lab-empty-crest { width: 28px !important; height: 28px !important; }
+  .lab-empty-overlay strong { font-size: 17px !important; }
+  .lab-empty-overlay > span:nth-of-type(1) { font-size: 12.5px !important; line-height: 1.35 !important; }
+  .lab-empty-steps { display: none !important; }
+  .lab-empty-overlay button { min-height: 40px; }
+}
+@media (max-width: 639px) {
+  .lab-empty-overlay {
+    top: 122px !important;
+    translate: -50% 0 !important;
+    transform: none !important;
+  }
+}
+@media (max-width: 639px) {
+  .lab-empty-overlay { top: 8px !important; max-height: calc(100% - 16px); }
+}
+
+/* ===== Screenshot mistakes fix (boss 2026-12-21) =====
+   Mentor kicker: "MENTOR · PROJECT · STD 3–5" on ONE line — the
+   band span is nowrap in markup; tighter tracking + 11px makes
+   the whole kicker fit beside All/✕ instead of wrapping "3–5"
+   onto its own line. Teacher extras may still wrap below. */
+.lab-mentor-head .lab-mentor-kicker {
+  font-size: 11px !important;
+  letter-spacing: 0.045em !important;
+  line-height: 1.3 !important;
+}
+/* Below-bench strips compact: buzzer/display readout, sensor
+   sliders, wiring hint, status and checks were three tall
+   full-width cards under the bench. Same information, one slim
+   row each; sliders keep a full-width track for thumbs. */
+.lab-buzzer-strip, .lab-display-strip { margin-top: 6px !important; }
+.lab-buzzer-strip .lab-display-readout {
+  flex: 0 1 auto !important; min-width: 0 !important;
+  padding: 4px 12px !important; border-radius: 9999px !important;
+}
+.lab-display-strip .lab-display-readout { padding: 5px 10px !important; }
+.lab-live-controls {
+  margin-top: 6px !important; padding: 5px 10px !important;
+  gap: 4px 14px !important; border-radius: 12px !important;
+}
+.lab-live-controls label { font-size: 13px !important; }
+.lab-live-controls input[type="range"] { height: 28px; margin: 0; }
+.lab-wiring-hint {
+  margin-top: 6px !important; min-height: 30px !important;
+  padding: 3px 10px !important; font-size: 11.5px !important;
+}
+.lab-status-bar { margin-top: 6px !important; padding: 3px 10px !important; }
+.lab-checks-summary {
+  margin-top: 6px !important; padding: 4px 10px !important;
+  font-size: 12.5px !important; line-height: 1.3 !important;
+}
+.lab-checks-summary strong { font-size: 12.5px !important; }
+
+/* ===== Mentor bigger length + entire page easy scroll, not
+   congested (boss 2026-12-21) =====
+   The page is no longer squeezed into one viewport: the bench and
+   the Mentor column get real length, columns breathe with wider
+   gaps, and the whole page scrolls easily to the content below
+   the bench. Mentor Back/Next stay pinned inside the taller
+   Mentor box, so they are always reachable without hunting. */
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+}
+.lab-page-scroll {
+  overflow-y: auto;
+  overscroll-behavior-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  scrollbar-gutter: stable;
+  scroll-padding-top: 76px;
+  scroll-padding-bottom: 72px;
+}
+.lab-main {
+  gap: 14px !important;
+  padding: 12px 14px 22px !important;
+}
+.lab-bench-card { padding: 12px !important; }
+.lab-bench-table-wrap {
+  height: min(86svh, 940px) !important;
+  max-height: none !important;
+  min-height: 520px;
+}
+.lab-live-controls {
+  margin-top: 10px !important;
+  padding: 10px 14px !important;
+  gap: 8px 18px !important;
+}
+.lab-buzzer-strip, .lab-display-strip { margin-top: 10px !important; }
+.lab-checks-summary { margin-top: 10px !important; padding: 8px 14px !important; }
+.lab-wiring-hint, .lab-status-bar { margin-top: 10px !important; }
+@media (min-width: 1024px) {
+  /* Mentor box bigger length: nearly the full screen height beside
+     the bench (was 100svh-208px, which clipped the step content
+     into a short scroll window in the boss screenshot). */
+  .lab-right-wrap {
+    top: 72px;
+    /* Bigger than the old 100svh-208px, yet the pinned Back/Next
+       footer still sits inside the opening viewport (header +
+       Sketch tabs above the Mentor box counted in). */
+    height: calc(100svh - 152px) !important;
+    max-height: calc(100svh - 152px) !important;
+    min-height: 560px;
+    gap: 10px;
+  }
+  .lab-palette {
+    top: 72px;
+    height: calc(100svh - 152px);
+    max-height: calc(100svh - 152px);
+  }
+  .lab-mentor-panel .panel-scroll {
+    padding: 12px 14px 16px;
+    line-height: 1.55;
+    scroll-padding-bottom: 24px;
+  }
+}
+@media (max-width: 1023px) {
+  /* Phone/tablet Mentor sheet: taller length above the game bar. */
+  .lab-right-wrap {
+    height: min(86svh, calc(100svh - 96px));
+    max-height: min(86svh, calc(100svh - 96px));
+    padding: 8px;
+  }
+  .lab-palette { max-height: min(78svh, calc(100svh - 96px)); }
+  .lab-palette-card { max-height: min(78svh, calc(100svh - 96px)); }
+  .lab-bench-table-wrap { min-height: 420px; }
+  .lab-main { gap: 12px !important; padding: 10px 10px 96px !important; }
+}
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
+  .lab-right-wrap {
+    height: calc(100svh - 84px);
+    max-height: calc(100svh - 84px);
+  }
+  .lab-bench-table-wrap {
+    height: calc(100svh - 150px) !important;
+    min-height: 240px;
+  }
+}
+
+/* Mentor kicker one line even with All/close buttons beside it. */
+.lab-mentor-head .lab-mentor-kicker {
+  white-space: nowrap !important;
+  font-size: 10.5px !important;
+  letter-spacing: 0.05em !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ===== Lessons 57/60/63 + OLED + Projects header (2026-12-21) =====
+   OLED truth: white dot-matrix pixels on black glass, blue-PCB
+   module identity — the green terminal look is gone everywhere,
+   including the below-bench readout and enlarged view. */
+.lab-display-readout {
+  background: #05070a; border: 2px solid #14418f; color: #f4f8ff;
+}
+.lab-display-readout-head { color: #bcd3ff; }
+.lab-display-enlarge {
+  background: #14418f; border-color: #2d7bff;
+}
+.lab-display-big {
+  border-color: #14418f; background: #05070a; color: #f4f8ff;
+  box-shadow: inset 0 0 0 6px #0b2a5e;
+}
+.lab-display-callout {
+  border-color: #14418f; background: #05070a; color: #f4f8ff;
+}
+.lab-display-callout-head { color: #bcd3ff; }
+
+/* Pin pills: tighter padding matches the measured painted rect
+   (text + 9px) so pills stop covering neighbouring faces. */
+.lab-pin-pill { padding: 1px 4px !important; }
+.lab-pin-pill-vertical { padding: 4px 1px !important; }
+
+/* Projects header overlap: the sticky header floated 8px below
+   the top with rounded corners, so lesson/project cards peeked
+   above and around it while scrolling. Flush to the top edge,
+   full-bleed across the page padding, square top corners —
+   cards now slide cleanly underneath and never show through. */
+.lab-projects-head {
+  top: 0;
+  margin: -12px -16px 0;
+  padding: calc(14px + env(safe-area-inset-top, 0px)) 32px 12px;
+  border-radius: 0;
+  border-top: none;
+}
+@media (max-width: 639px) {
+  .lab-projects-head {
+    top: 0;
+    margin: -12px -12px 0;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 24px 12px;
+    border-radius: 0;
+  }
+}
+
+/* ===== Browser-318 + Mentor gap (boss screenshot 2026-12-21) =====
+   Mentor header sat inside padded scroll, narrower than the panel:
+   scrolled words peeked above and beside the navy header ("gap not
+   correct"). Header + controls are now flush to the panel edges,
+   full width, square top corners; step cards keep their padding.
+   Nothing can peek above the sticky header while scrolling. */
+.lab-mentor-panel .panel-scroll {
+  padding: 0 !important;
+  width: 100% !important;
+  scrollbar-gutter: auto;
+}
+.lab-mentor-head {
+  top: 0 !important;
+  margin: 0 !important;
+  width: 100%;
+  border-radius: 0;
+  box-shadow: 0 8px 18px rgba(10, 28, 64, 0.18);
+}
+.lab-mentor-controls { width: 100%; margin: 0; }
+@media (min-width: 1024px) {
+  .lab-mentor-panel { width: min(var(--mentor-w, 360px), 100%); }
+}
+/* INPUT/BRAIN/OUTPUT boxes: long part names (Potentiometer) wrap
+   inside their box instead of clipping at the panel edge. */
+.lab-io-box {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  hyphens: auto;
+}
+/* Name pills: measured one-line text never wraps inside its rect;
+   soft warm halo keeps wires from striking through the words. */
+.lab-name-pill > span { white-space: nowrap; }
+.lab-name-pill { text-shadow: 0 0 3px var(--surface), 0 0 3px var(--surface) !important; }
+.lab-name-pill { pointer-events: auto; cursor: grab; touch-action: none; }
+.lab-name-pill:active { cursor: grabbing; }
+/* Short laptop windows (~1037x536 in the browser sweep): bench +
+   live controls + Mentor Back/Next reachable in the opening view
+   instead of lower parts/controls falling below the fold. */
+@media (min-width: 1024px) and (max-height: 700px) {
+  .lab-bench-table-wrap {
+    height: calc(100svh - 210px) !important;
+    min-height: 300px !important;
+  }
+  .lab-right-wrap {
+    height: calc(100svh - 120px) !important;
+    max-height: calc(100svh - 120px) !important;
+    min-height: 0 !important;
+  }
+  .lab-palette {
+    height: calc(100svh - 120px) !important;
+    max-height: calc(100svh - 120px) !important;
+  }
+  .lab-live-controls { max-height: 132px; overflow-y: auto; }
+}
+
+/* Browser-318 Mentor footer: Back / Finish-this-step must be fully
+   visible in the opening viewport even with the offline banner. */
+@media (min-width: 1024px) {
+  .lab-right-wrap { height: calc(100svh - 178px); max-height: calc(100svh - 178px); }
+}
+.lab-mentor-footer { flex: none; }
+@media (min-width: 1024px) {
+  .lab-main { height: calc(100svh - var(--bottom-padding, 0px) - 186px); }
+}
+@media (min-width: 1024px) {
+  .lab-right-wrap { align-self: start; }
+  .lab-right-wrap .lab-mentor-panel { max-height: calc(100svh - 248px) !important; }
+}
+
+/* Opening screen progress: exactly the 5s boss law, then bench. */
+@keyframes lab-opening-fill { from { width: 0%; } to { width: 100%; } }
+.lab-opening-bar { animation: lab-opening-fill 5s linear forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .lab-opening-bar { animation: none; width: 100%; }
+}
+
+/* Retest fix 2026-12-21: Mentor badge/kicker + phase pills + INPUT
+   cards were clipped, Pi words split mid-word. Kicker wraps (never
+   nowrap/ellipsis), IO words break only between words, controls
+   never clip their pills. */
+.lab-mentor-head .lab-mentor-kicker {
+  white-space: normal !important; overflow: visible !important;
+  text-overflow: clip !important; overflow-wrap: break-word !important;
+  word-break: normal !important;
+}
+.lab-io-box { overflow-wrap: break-word !important; word-break: normal !important; hyphens: none !important; }
+.lab-mentor-controls { overflow: visible !important; }
+.lab-mentor-controls button { white-space: normal !important; overflow-wrap: break-word; }
+
+/* Retest fix: merged slider/panel text — each live control is its
+   own separated block, label above its slider, never running into
+   the next control's words. */
+.lab-live-controls > label, .lab-live-controls > span > label {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 12px; padding: 8px 10px;
+}
+.lab-live-controls label input[type="range"] { flex: 1 1 100%; min-width: 0; }
+
+/* Boss screenshot 2026-12-21 (Two-Colour Glowing Eyes): Mentor
+   header top cut, Expected card clipped by Back/Finish footer,
+   empty panel space under footer, bench bottom cut by footer
+   strip. Root: conflicting height rules (wrap 100svh-178 vs panel
+   max-height 100svh-248) + sticky top under the toolbar.
+   One height truth: wrap = panel = viewport minus toolbar/footer,
+   sticky below the toolbar, footer pinned at panel bottom,
+   scroll content padded above the footer. */
+@media (min-width: 1024px) {
+  .lab-right-wrap {
+    top: 112px !important;
+    height: calc(100svh - 196px) !important;
+    max-height: calc(100svh - 196px) !important;
+  }
+  .lab-right-wrap .lab-mentor-panel {
+    height: 100% !important; max-height: 100% !important;
+  }
+  .lab-main { height: calc(100svh - 212px) !important; }
+}
+.lab-mentor-panel .panel-scroll {
+  scroll-padding-bottom: 16px; padding-bottom: 12px;
+}
+
+/* Boss 2026-12-21: footer/ecosystem strip at the VERY BOTTOM below
+   the bench, never middle. It was position:sticky bottom:0 inside
+   the scrolling shell, so while the bench continued below the
+   fold the strip floated across the middle splitting the bench.
+   Static in flow after all content, every size. */
+.lab-shell > .lab-footer {
+  position: static !important; bottom: auto !important;
+  margin-top: auto; flex: none;
+}
+
+/* ===== Teacher-mode scroll + Lesson-2 layout (boss 2026-12-21) =====
+   Root causes found in browser:
+   1) Teacher settings rendered inside the sticky header with no
+      scroll region: the header grew taller than the viewport and
+      stuck at top:0, so lower settings could never be reached and
+      the bench was pushed thousands of px down ("teach is not
+      scrolling when teacher mode is on").
+   2) .lab-main had a fixed viewport-derived height while the bench
+      card inside was taller, so the bench spilled over the footer
+      strip and split across it.
+   3) Sticky side panels used a guessed top offset; with the
+      teacher banner on, the Mentor header slid under it (All/✕ cut).
+   Fixes: settings scroll inside themselves, main is natural height
+   (page scrolls, footer static at the very bottom), side panels
+   offset by the measured header height (--lab-top-h, set in App),
+   and no panel traps the wheel/touch at its end. */
+html, body { overflow-y: auto !important; overflow-x: clip !important; }
+.lab-shell { height: auto !important; max-height: none !important; overflow: visible !important; }
+.lab-main { height: auto !important; min-height: 0 !important; }
+.lab-shell > .lab-footer {
+  position: static !important; bottom: auto !important;
+  margin-top: auto; flex: none;
+}
+/* Settings: one scroll region, Close head sticky inside it. */
+.lab-settings-scroll {
+  max-height: calc(100svh - var(--lab-top-h, 56px) - 24px);
+  overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior-y: auto; touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: auto; scrollbar-color: #8a6d2f #f3ead2;
+}
+.lab-settings-scroll::-webkit-scrollbar { width: 12px; }
+.lab-settings-scroll::-webkit-scrollbar-track { background: #f3ead2; border-radius: 8px; }
+.lab-settings-scroll::-webkit-scrollbar-thumb {
+  background: #8a6d2f; border-radius: 8px;
+  border: 2px solid #f3ead2; background-clip: padding-box;
+}
+.lab-settings-head {
+  position: sticky; top: 0; z-index: 5;
+  background: var(--surface); padding: 4px 0 8px;
+}
+/* Side panels clear the real header (toolbar + teacher banner). */
+@media (min-width: 1024px) {
+  .lab-right-wrap, .lab-palette {
+    top: calc(var(--lab-top-h, 56px) + 8px) !important;
+    height: calc(100svh - var(--lab-top-h, 56px) - 64px) !important;
+    max-height: calc(100svh - var(--lab-top-h, 56px) - 64px) !important;
+    min-height: 0 !important;
+  }
+  .lab-right-wrap .lab-mentor-panel {
+    height: 100% !important; max-height: 100% !important;
+  }
+}
+@media (min-width: 1024px) and (max-height: 700px) {
+  .lab-right-wrap, .lab-palette {
+    height: calc(100svh - var(--lab-top-h, 56px) - 24px) !important;
+    max-height: calc(100svh - var(--lab-top-h, 56px) - 24px) !important;
+  }
+}
+/* Mentor: header/controls fixed above the scroll (markup), step
+   content scrolls with room to clear the pinned footer; Expected
+   and All steps are fully reachable, never clipped. */
+.lab-mentor-panel .panel-scroll {
+  overflow-y: auto !important; overflow-x: hidden !important;
+  overscroll-behavior-y: auto !important; touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  scroll-padding-bottom: 28px; padding-bottom: 20px;
+  min-height: 0;
+}
+.lab-mentor-head, .lab-mentor-controls { flex: none; }
+/* No scroll locks anywhere: at a panel's end the wheel/touch
+   chains to the page instead of sticking. */
+.lab-palette-scroll, .lab-dock-body, .lab-footer-drawer {
+  overscroll-behavior-y: auto !important; touch-action: pan-y;
+}
+/* Phone/tablet sheet: never taller than the space under the real
+   header (teacher banner included) above the game bar. */
+@media (max-width: 1023px) {
+  .lab-right-wrap {
+    height: min(86svh, calc(100svh - var(--lab-top-h, 64px) - 96px)) !important;
+    max-height: min(86svh, calc(100svh - var(--lab-top-h, 64px) - 96px)) !important;
+  }
+  .lab-palette, .lab-palette-card {
+    max-height: min(78svh, calc(100svh - var(--lab-top-h, 64px) - 96px)) !important;
+  }
+  .lab-settings-scroll {
+    max-height: calc(100svh - var(--lab-top-h, 64px) - 16px);
+  }
+}
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
+  .lab-right-wrap {
+    height: calc(100svh - var(--lab-top-h, 56px) - 88px) !important;
+    max-height: calc(100svh - var(--lab-top-h, 56px) - 88px) !important;
+  }
+  /* Short landscape: Mentor controls compact so step content and
+     Back/Next stay reachable inside the sheet. */
+  .lab-mentor-controls button { min-height: 36px; }
+  .lab-mentor-head { padding-top: 4px; padding-bottom: 4px; }
+}
+
+/* ===== Scroll containment (boss browser check 2026-12-21) =====
+   Panel overscroll must NOT leak into the page: wheeling/touching
+   inside Mentor, Components, Sketch/Serial/Checks, teacher
+   settings or the code editor scrolls only that panel, teacher
+   mode on or off. The page itself still scrolls from the bench /
+   page background, and the footer is static at the very bottom —
+   sticky bars/footer never split the bench. */
+.lab-mentor-panel .panel-scroll,
+.lab-palette-scroll,
+.lab-dock-body,
+.lab-settings-scroll,
+.lab-footer-drawer,
+.lab-editor-input,
+.lab-modal {
+  overscroll-behavior: contain !important;
+}
+.lab-editor-input { overscroll-behavior-x: contain !important; }
+/* Checks: in flow below the bench at natural height — never an
+   absolute overlay squeezed under the footer, never a 36px strip. */
+.lab-checks-summary {
+  display: block !important; position: static !important;
+  height: auto !important; max-height: none !important;
+  overflow: visible !important; white-space: normal !important;
+  width: auto !important; margin-top: 10px !important;
+  padding: 8px 14px !important; font-size: 13px !important;
+}
+.lab-checks-summary > * {
+  overflow: visible !important; text-overflow: clip !important;
+  white-space: normal !important;
+}
+.lab-checks-detailed {
+  position: static !important; width: auto !important;
+  max-height: none !important; overflow: visible !important;
+  box-shadow: none !important;
+}
+.lab-checks-detailed ul { display: block !important; }
+/* Code: long lines scroll sideways inside the editor; the
+   highlight layer is full content width and follows by transform
+   (syncEditorLayers), so nothing is horizontally clipped. */
+.lab-editor { overflow: hidden !important; }
+.lab-editor-highlight {
+  width: max-content; min-width: 100%;
+  overflow: visible !important; will-change: transform;
+}
+.lab-editor-input {
+  overflow-x: auto !important; overflow-y: hidden !important;
+  touch-action: pan-x pan-y;
+}
+/* Footer bottom only, header sticky only. */
+.lab-shell > .lab-footer { position: static !important; }
+.lab-page-scroll > .lab-footer { position: static !important; }
+
+/* Phone fit: status bar wraps inside the bench card, never 11px
+   past the viewport (audit mobile_layout). */
+.lab-status-bar {
+  max-width: 100% !important; box-sizing: border-box;
+  overflow-wrap: break-word; word-break: break-word;
+}
+.lab-bench-card, .lab-main, .lab-shell { max-width: 100vw; box-sizing: border-box; }
+
+/* Right column holds dock tabs above Mentor: reserve that row so
+   the Mentor footer/panel bottom never clips past the viewport. */
+@media (min-width: 1024px) {
+  .lab-right-wrap {
+    height: calc(100svh - var(--lab-top-h, 120px) - 76px) !important;
+    max-height: calc(100svh - var(--lab-top-h, 120px) - 76px) !important;
+  }
+}
+/* Teacher banner sits at the bottom: settings content clears it. */
+.lab-settings-scroll { padding-bottom: 88px; scroll-padding-bottom: 88px; }
+.lab-shell { padding-bottom: 8px; }
+
+/* ===== Mentor scrolling obvious (boss 2026-12-21) =====
+   "mentor scrolling cant see": overlay scrollbars vanished on
+   Mac and tall controls left only a thin strip of step content.
+   Fixes: (1) thick always-painted scrollbar with reserved gutter,
+   (2) pinned ▲/▼ rail + "Scroll for more" pill (markup), (3)
+   compact head/controls so the step area is a real viewport on
+   desktop, laptop and phone, teacher mode on or off. Header and
+   Back/Next footer stay pinned outside the scroll wrap. */
+.lab-mentor-scroll {
+  scrollbar-gutter: stable !important;
+  scrollbar-width: auto !important;
+  scrollbar-color: #7a1f2b #f3ead2 !important;
+  overscroll-behavior: contain !important;
+  touch-action: pan-y !important;
+  -webkit-overflow-scrolling: touch;
+  scroll-padding-bottom: 56px;
+  padding-bottom: 48px !important;
+  outline-offset: -2px;
+}
+.lab-mentor-scroll::-webkit-scrollbar { width: 16px !important; height: 16px; }
+.lab-mentor-scroll::-webkit-scrollbar-track {
+  background: #f3ead2 !important; border-left: 1px solid #d8c690;
+}
+.lab-mentor-scroll::-webkit-scrollbar-thumb {
+  background: #102a5c !important; border-radius: 10px;
+  border: 3px solid #f3ead2; background-clip: padding-box;
+  min-height: 56px;
+}
+.lab-mentor-scroll::-webkit-scrollbar-thumb:hover { background: #0b1e42 !important; }
+.lab-mentor-scroll:focus-visible { outline: 3px solid var(--gold); }
+/* Reserve room so the rail never covers step words/cards. */
+.lab-mentor-scroll > div { padding-right: 34px; box-sizing: border-box; }
+.lab-mentor-scrollrail {
+  position: absolute; right: 19px; top: 50%; transform: translateY(-50%);
+  z-index: 6; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  background: var(--navy); border: 2px solid var(--gold); border-radius: 999px;
+  padding: 4px 2px; box-shadow: 0 6px 18px rgba(10,28,64,.35);
+}
+.lab-mentor-scrollrail button {
+  width: 30px; height: 34px; border-radius: 999px; flex: none;
+  background: var(--gold); color: #0b1e42;
+  font-size: 14px; font-weight: 900; line-height: 1;
+}
+.lab-mentor-scrollrail button:disabled { opacity: .35; }
+.lab-mentor-scrollrail-label {
+  color: #fff; font-size: 9px; font-weight: 800; letter-spacing: .04em;
+  text-transform: uppercase; writing-mode: vertical-rl; padding: 2px 0;
+}
+.lab-mentor-scrollhint {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: 8px; z-index: 6;
+  min-height: 36px; padding: 6px 16px; border-radius: 999px;
+  background: var(--navy); color: #fff; border: 2px solid var(--gold);
+  font-size: 13px; font-weight: 900; white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(10,28,64,.35);
+}
+/* Compact controls: same buttons, less height stolen from steps. */
+.lab-mentor-head { padding-top: 6px !important; padding-bottom: 6px !important; }
+.lab-mentor-head .lab-mentor-next { margin-top: 4px; padding: 5px 10px; font-size: 13px; }
+.lab-mentor-controls { padding-bottom: 6px !important; }
+.lab-mentor-controls button { min-height: 38px !important; font-size: 12.5px !important; padding-top: 2px; padding-bottom: 2px; }
+@media (max-width: 1023px) {
+  .lab-mentor-controls button { min-height: 40px !important; }
+  .lab-mentor-scrollrail { right: 17px; }
+  .lab-mentor-scrollrail button { width: 32px; height: 36px; }
+}
+@media (min-width: 1024px) and (max-height: 760px) {
+  .lab-mentor-controls button { min-height: 34px !important; }
+  .lab-mentor-head .lab-mentor-next { font-size: 12.5px; }
+}
+@media (max-width: 1023px) {
+  .lab-mentor-scrollhint {
+    left: 8px; transform: none; bottom: 6px;
+    min-height: 32px; padding: 4px 10px; font-size: 12px;
+  }
+}
+
+/* ===== Glitch fix 2026-12-21: compact Mentor, natural scroll =====
+   Boss: header only title + All + X; Goal/modes/phases/Std3/Blocks/
+   Read aloud live inside the scroll; NO scroll
+   rail/pill/arrows — natural scroll, visible scrollbar only.
+   Prediction must be visible in the opening body. */
+.lab-mentor-scrollrail, .lab-mentor-scrollhint { display: none !important; }
+.lab-mentor-scroll > div { padding-right: 8px !important; }
+.lab-mentor-scroll { padding-bottom: 16px !important; scroll-padding-bottom: 16px; }
+.lab-mentor-head {
+  padding-top: 6px !important; padding-bottom: 6px !important;
+  min-height: 0 !important;
+}
+.lab-mentor-head h2 { font-size: 17px !important; line-height: 1.15 !important; }
+.lab-mentor-more button, .lab-mentor-scroll button { min-height: 38px; }
+.lab-mentor-io { padding: 6px 10px !important; }
+.lab-mentor-io p { margin: 0 !important; }
+.lab-mentor-prediction { padding: 8px 10px !important; }
+.lab-mentor-prediction button { min-height: 40px; }
+.lab-allsteps-list { display: block !important; }
+.lab-allsteps-row { display: flex !important; width: 100%; text-align: left; }
+
+/* Checks colour truth: green only when parts + no problems + no
+   real-life notes; amber notes; burgundy problems; neutral empty. */
+.lab-bar .lab-checks-good { background: #e7f6ec !important; border-color: #1e7a46 !important; color: #14632f !important; }
+.lab-bar .lab-checks-advice { background: #fdf3e3 !important; border-color: #b45309 !important; color: #92400e !important; }
+.lab-bar .lab-checks-bad { background: #fdecec !important; border-color: var(--burgundy) !important; color: var(--burgundy) !important; }
+.lab-bar .lab-checks-empty { background: #fff !important; border-color: #cbd5e4 !important; color: var(--navy) !important; }
+
+/* Toolbar order (desktop/tablet): Projects Parts Mentor Run Checks
+   Code Save New Reset Sound speed 3D Settings Tools. Phone keeps
+   its two-row order rules. */
+@media (min-width: 768px) {
+  .lab-bar .lab-projects { order: 1; }
+  .lab-bar .lab-parts { order: 2; }
+  .lab-bar .lab-mentor { order: 3; }
+  .lab-bar .lab-run { order: 4; }
+  .lab-bar .lab-checks { order: 5; }
+  .lab-bar .lab-code { order: 6; }
+  .lab-bar .lab-save { order: 7; }
+  .lab-bar .lab-new { order: 8; }
+  .lab-bar .lab-reset { order: 9; }
+  .lab-bar .lab-sound { order: 10; }
+  .lab-bar .lab-speed { order: 11; }
+  .lab-bar .lab-3d { order: 12; }
+  .lab-bar .lab-settings { order: 13; }
+  .lab-bar .lab-header-more-wrap { order: 14; }
+}
+
+/* Ecosystem toggle: clearly visible at the very bottom. */
+.lab-footer-toggle {
+  background: var(--burgundy) !important; color: #fff !important;
+  border: 2px solid var(--gold) !important; font-size: 13.5px !important;
+  padding: 0 16px !important;
+}
+.lab-footer { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+
+/* Projects sticky header: compact, never clips cards. */
+.lab-projects-head { padding-top: 6px !important; padding-bottom: 6px !important; }
+.lab-projects-head .lab-chip { min-height: 36px; }
+
+/* Checks never clip sideways: long pin/part names wrap. */
+.lab-checks-summary, .lab-checks-detailed, .lab-dock-body {
+  overflow-x: hidden !important; max-width: 100%;
+}
+.lab-checks-summary li, .lab-checks-detailed li, .lab-checks-summary p {
+  overflow-wrap: anywhere; word-break: break-word; white-space: normal;
+}
+
+/* ===== Mentor controls visible in scroll (boss 2026-12-21) =====
+   "like these: scratch/guided/challenge, 1 Understand ✓, 2 Parts ●,
+   3 Build 🔒, 4 Code 🔒, 5 Run 🔒, 6 Reflect 🔒, Std 3 simple ON,
+   Blocks + Code, 🔊 Read aloud" — visible like before, but INSIDE
+   the Mentor scroll: not collapsed behind More, not pinned in the
+   fixed header, so they scroll away and Goal/prediction below is
+   reachable in the same scroll. The earlier display:none on
+   .lab-mentor-controls (glitch pass) hid them even after More —
+   removed; this block keeps the box compact so the step and
+   prediction stay close under it. */
+.lab-mentor-scroll .lab-mentor-controls {
+  display: block !important; flex: none;
+  margin: 8px 12px 0 !important; width: auto !important;
+  padding: 4px 12px 10px !important;
+}
+.lab-mentor-scroll .lab-mentor-controls button {
+  min-height: 36px !important; font-size: 12.5px !important;
+  padding-top: 2px; padding-bottom: 2px;
+}
+@media (max-width: 1023px) {
+  .lab-mentor-scroll .lab-mentor-controls button { min-height: 38px !important; }
+}
+
+/* ===== Mentor colour: burgundy changed to blue (boss 2026-12-21) =====
+   "now for those burgundy change blue" — every burgundy part of
+   the Mentor panel is now navy blue, same layout, readable ink
+   everywhere: navy header with white title + gold band and
+   slate-blue All/X pills, cream Next pill with dark navy ink,
+   navy controls box (Step/progress, Scratch/Guided/Challenge,
+   phases, Std 3 simple, Blocks + Code, Read aloud) with gold
+   active pills (dark navy ink) and slate-blue inactive pills
+   (white ink), cream All-steps with navy border/ink, ivory panel
+   body and footer, navy headings/buttons/scrollbar in Mentor.
+   Scoped to .lab-mentor-panel only — bench, toolbar, Projects,
+   parts and the rest of the brand burgundy keep their colours.
+   Unlayered + last so no earlier rule can repaint it. */
+.lab-mentor-panel {
+  background: #fffaf0;
+  border-color: #c9a94f;
+  color: #171717;
+}
+.lab-mentor-panel .lab-mentor-head {
+  background:
+    linear-gradient(90deg, rgba(201, 162, 39, 0.28), transparent 42%),
+    linear-gradient(180deg, #1b3a75, #0b1e42);
+  border-bottom: 2px solid var(--gold);
+  color: #ffffff;
+}
+.lab-mentor-panel .lab-mentor-next {
+  background: var(--gold-soft);
+  color: #0b1e42;
+}
+.lab-mentor-panel .lab-mentor-controls {
+  background:
+    linear-gradient(180deg, #14336b, #0b1e42);
+  border: 2px solid var(--gold);
+  color: #ffffff;
+}
+.lab-mentor-panel .lab-mentor-footer {
+  background: #fffaf0;
+  border-top: 2px solid var(--gold);
+  box-shadow: 0 -6px 18px rgba(11, 30, 66, 0.16);
+}
+.lab-mentor-panel .lab-mentor-scroll::-webkit-scrollbar-thumb {
+  background: #102a5c !important;
+}
+.lab-mentor-panel .lab-mentor-scroll::-webkit-scrollbar-thumb:hover {
+  background: #0b1e42 !important;
+}
+
+/* ===== Ecosystem links always visible (boss 2026-12-21) =====
+   "ecosystem links are missing": they lived in a closed-by-default
+   overlay drawer at the very bottom. Now the full ecosystem
+   section (Explore, Guides, Contact, all social links, website)
+   renders open by default, in flow at the very bottom below the
+   bench — never an overlay over the bench, never hidden — and a
+   header Ecosystem button (also in the Tools menu) scrolls
+   straight to it and re-opens it if collapsed. */
+.lab-footer .lab-ecosystem-section {
+  position: static !important; max-height: none !important;
+  overflow: visible !important; width: 100%;
+  border-top: 3px solid var(--gold);
+  box-shadow: none !important;
+}
+.lab-footer .lab-ecosystem-section a,
+.lab-footer .lab-ecosystem-section button { color: #fffff0; }
+.lab-bar .lab-ecosystem {
+  border: 2px solid var(--gold) !important;
+  background: #fff8e7 !important;
+}
+@media (min-width: 768px) {
+  .lab-bar .lab-ecosystem { order: 15; }
+}
+/* Ecosystem scroll lands clear of the sticky header (crest visible). */
+#kriyaavid-ecosystem { scroll-margin-top: calc(var(--lab-top-h, 120px) + 8px); }
