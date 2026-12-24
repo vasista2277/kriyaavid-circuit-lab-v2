@@ -117,14 +117,14 @@ const mentorScrollByItem = new Map<string, number>();
  *  button/switch/sensor/part setting is, and an OPTIONAL
  *  Blocks + Code edit counts too (Mentor never requires it). */
 function benchTryHash(live: Project, inputSignature = ""): string {
-  return "v3:" + JSON.stringify({
+  return "v4:" + JSON.stringify({
     code: live.code,
     pressed: inputSignature,
     parts: live.components.map((c) => [
       c.type,
       Object.entries(c.props).sort(([a], [b]) => a.localeCompare(b)),
     ]),
-    wires: live.wires.map((w) => [w.from.comp, w.from.pin, w.to.comp, w.to.pin]),
+    wires: live.wires.map((w) => [w.from.comp, w.from.pin, w.to.comp, w.to.pin, w.color]),
   });
 }
 
@@ -194,7 +194,7 @@ export function MentorPanel(props: MentorPanelProps) {
     const saved = safeGet(`mentor-try-base:${props.itemId}`);
     // Older baselines used a different hash; ignore them so a
     // restored session re-baselines instead of auto-passing Try.
-    return saved?.startsWith("v3:") ? saved : null;
+    return saved?.startsWith("v4:") ? saved : null;
   });
   const card = useMemo(() => understandCard(item, plan.solution), [item, plan]);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -289,7 +289,7 @@ export function MentorPanel(props: MentorPanelProps) {
     // Prediction is per item: reload this item's own, never carry
     // the previous project's prediction across (leak fault).
     setPrediction(safeGet(`mentor-predict:${item.id}`));
-    setTryBase(safeGet(`mentor-try-base:${item.id}`)?.startsWith("v3:")
+    setTryBase(safeGet(`mentor-try-base:${item.id}`)?.startsWith("v4:")
       ? safeGet(`mentor-try-base:${item.id}`) : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
@@ -301,20 +301,26 @@ export function MentorPanel(props: MentorPanelProps) {
   );
   const step = plan.steps[Math.min(stepIdx, plan.steps.length - 1)] as MentorStep;
   const verdict = verdicts[Math.min(stepIdx, plan.steps.length - 1)] as { status: string; message: string };
-  const doneCount = verdicts.filter((v) => v.status === "done").length;
+  // Done = steps actually completed in order (live-tab error
+  // 2026-12-24: Step 1 already said "2 done" from pre-placed
+  // board+breadboard place steps). Future steps whose bench state
+  // happens to tick never inflate the count.
+  const firstNotDone = verdicts.findIndex((v) => v.status !== "done");
+  const doneCount = firstNotDone === -1 ? verdicts.length : firstNotDone;
 
   const trulyComplete =
     diff.checksClean && diff.wiresCorrect === diff.wiresTotal &&
+    diff.extraWires.length === 0 &&
     diff.missingParts.length === 0 && (props.ranFresh || props.running) &&
     acked.has(plan.steps.find((s) => s.phase === "observe")?.id ?? "");
 
   useEffect(() => {
     if (trulyComplete && !completed) setCompleted(true);
-    if (!trulyComplete && completed && (diff.wiresCorrect < diff.wiresTotal || !diff.checksClean)) {
+    if (!trulyComplete && completed && (diff.wiresCorrect < diff.wiresTotal || diff.extraWires.length > 0 || !diff.checksClean)) {
       setCompleted(false); // edit-after-complete re-verifies, never fake
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trulyComplete, diff.wiresCorrect, diff.checksClean]);
+  }, [trulyComplete, diff.wiresCorrect, diff.extraWires.length, diff.checksClean]);
 
   useEffect(() => {
     // Progress leak fix: never write the previous item's step/acked
@@ -373,10 +379,14 @@ export function MentorPanel(props: MentorPanelProps) {
   // (code/wire/value, not bench position) + fresh Run of a
   // working build acks the step and unlocks Next by itself.
   const tryChanged = Boolean(tryBase && benchTryHash(props.live, props.inputSignature) !== tryBase);
+  // A change like swapping LED colour makes the exact-variant
+  // checklist report that part "missing" — that must not lock Try
+  // forever (10-lane register). The build already proved itself at
+  // Observe/Test; Try needs a real change + fresh Run + no Checks
+  // problems (shorts/wrong pins still block).
   const tryProven = step.phase === "try" && tryChanged
     && (props.ranFresh || props.running)
-    && diff.checksClean && diff.wiresCorrect === diff.wiresTotal
-    && diff.missingParts.length === 0;
+    && diff.checksClean;
   useEffect(() => {
     if (step.phase === "try" && !acked.has(step.id) && !tryBase) {
       const h = benchTryHash(props.live, props.inputSignature);
@@ -484,7 +494,7 @@ export function MentorPanel(props: MentorPanelProps) {
     const q = pickerQ.trim().toLowerCase();
     return MENTOR_ITEMS.filter((i) =>
       (!props.allowedKinds || props.allowedKinds.has(i.kind))
-      && searchMatches(`${i.kindLabel} ${i.title} ${i.band}`, q));
+      && searchMatches(`${i.kindLabel} ${i.title} ${i.band}${i.kind === "nocode" ? " non-microcontroller no microcontroller without microcontroller nocode no-code battery solar" : ""}`, q));
   }, [pickerQ, props.allowedKinds]);
   const pickerItems = pickerAll.slice(0, pickerShown);
 
@@ -537,7 +547,7 @@ export function MentorPanel(props: MentorPanelProps) {
             <button type="button" aria-label="Choose another lesson or project for the mentor"
               className="min-h-11 flex-none whitespace-nowrap rounded-full border border-white/35 bg-white/15 px-3 text-sm font-bold text-white"
               onClick={() => { setShowPicker((v) => !v); setSheet("full"); requestAnimationFrame(() => { if (mentorScrollRef.current) mentorScrollRef.current.scrollTop = 0; }); }}>
-              {props.teacherMode ? "All 318" : "All"}
+              {props.teacherMode ? "All 568" : "All"}
             </button>
             <button type="button" aria-label="Collapse mentor panel"
               className="min-h-11 min-w-11 flex-none rounded-full border border-white/35 bg-white/15 px-2 text-base font-bold text-white"
@@ -805,7 +815,7 @@ export function MentorPanel(props: MentorPanelProps) {
         {showPicker && (
           <div className="border-b border-[var(--border)] bg-[var(--surface2)] p-3">
             <label className="block text-sm font-bold">
-              {props.teacherMode ? "Mentor for any of the 318 — search lessons & projects" : "Mentor — search lessons & projects"}
+              {props.teacherMode ? "Mentor for any of the 568 — search lessons & projects" : "Mentor — search lessons & projects"}
               <input type="search" aria-label="Search mentor lessons and projects"
                 placeholder="e.g. parking, servo, lesson 44, pi"
                 className="mt-1 w-full rounded-full border border-neutral-300 bg-white px-3 text-base text-black"
@@ -842,7 +852,7 @@ export function MentorPanel(props: MentorPanelProps) {
                 <li className="text-sm font-semibold">
                   No match for “{pickerQ}”.{" "}
                   <button type="button" className="underline" onClick={() => setPickerQ("")}>
-                    {props.teacherMode ? "Clear search — show all 318" : "Clear search"}
+                    {props.teacherMode ? "Clear search — show all 568" : "Clear search"}
                   </button>
                 </li>
               )}
@@ -852,7 +862,7 @@ export function MentorPanel(props: MentorPanelProps) {
 
         {completed && trulyComplete && (
           <div role="status" className="border-b-2 border-[#1e7a46] bg-[#eaf6ee] px-3 py-2 text-sm font-bold text-[#14532d]">
-            🏆 Fully working — Checks clean, all {diff.wiresTotal} wires correct, fresh Run observed.
+            🏆 Fully working — Checks clean, all {diff.wiresTotal} wires correct, no extra wires, fresh Run observed.
             {assisted ? " (Completed with Load-solution help — try Scratch mode next for full marks.)" : " Built by you, step by step."}
           </div>
         )}
@@ -1052,10 +1062,24 @@ export function MentorPanel(props: MentorPanelProps) {
           {step.phase === "try" && !acked.has(step.id) && (
             <p role="status" className="mt-2 rounded-xl border-2 border-[var(--gold)] bg-[#fff8e7] px-3 py-2 text-sm font-bold text-[#0b1e42]">
               🔒 Next unlocks after both: 1) make one small change{" "}
-              {tryChanged ? "✓ done" : "(slider, button, switch, sensor or part setting — no code)"}{" "}
+              {tryChanged ? "✓ done" : "(slider, button, switch, sensor, part setting, or one wire's colour — no code)"}{" "}
               2) press ▶ Run and watch what changes
               {tryChanged && !props.ranFresh && !props.running ? " — change made ✓, Run now" : ""}.
             </p>
+          )}
+          {step.phase === "safety" && !acked.has(step.id) && (
+            <button type="button" className={`${btnPrimary} mt-2 w-full`}
+              aria-label="I read the safety rules — finish this step"
+              onClick={() => ackStep(step.id)}>
+              ✓ I read the safety rules — finish
+            </button>
+          )}
+          {step.phase === "test" && !acked.has(step.id) && (
+            <button type="button" className={`${btnPrimary} mt-2 w-full`}
+              aria-label="I tested both states, rest and triggered — finish this step"
+              onClick={() => ackStep(step.id)}>
+              ✓ I tested both states — finish
+            </button>
           )}
           {step.phase === "troubleshoot" && !acked.has(step.id) && (
             <button type="button" className={`${btnPrimary} mt-2 w-full`}
@@ -1131,6 +1155,9 @@ export function MentorPanel(props: MentorPanelProps) {
               {diff.missingParts.length > 0 && (
                 <p className="mt-1 text-sm"><strong>Missing parts:</strong> {diff.missingParts.join(", ")}</p>
               )}
+              {diff.extraWires.length > 0 && (
+                <p className="mt-1 text-sm font-bold text-[var(--burgundy)]"><strong>Extra wires to remove:</strong> {diff.extraWires.join("; ")}</p>
+              )}
               {diff.extraParts.length > 0 && (
                 <p className="mt-1 text-sm"><strong>Extra parts</strong> (fine unless Checks objects): {diff.extraParts.join(", ")}</p>
               )}
@@ -1147,8 +1174,8 @@ export function MentorPanel(props: MentorPanelProps) {
                     </li>
                   );
                 })}
-                {diff.wiresCorrect === diff.wiresTotal && (
-                  <li className="font-bold text-[#14532d]">✓ Every wire is connected to the right pins.</li>
+                {diff.wiresCorrect === diff.wiresTotal && diff.extraWires.length === 0 && (
+                  <li className="font-bold text-[#14532d]">✓ Every wire is connected to the right pins, and there are no extra wires.</li>
                 )}
               </ul>
               {diff.problems.slice(0, 5).map((c, i) => {

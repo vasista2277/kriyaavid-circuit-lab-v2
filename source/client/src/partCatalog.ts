@@ -492,7 +492,9 @@ export const MANIFEST_COUNTS = {
   variantOptions: (Object.keys(COMP_META) as CompType[])
     .reduce((sum, type) => sum + (variantOf(type)?.options.length ?? 0), 0),
   forms: VARIANT_EXPANDED_TOTAL,
-  projects: 318,
+  // 568 = 250 Non-Microcontroller + 71 Lessons + 100 New + 100 More
+  // + 30 Classic + 7 Examples + 10 Raspberry Pi.
+  projects: 568,
 } as const;
 
 export interface CommonPartPreset {
@@ -540,9 +542,16 @@ export function tileDisplayName(type: CompType, variant?: string): string {
 const searchNormalise = (value: string): string => value
   .toLowerCase()
   .normalize("NFKD")
-  .replace(/µ/g, "u")
-  .replace(/Ω/g, "ohm")
+  .replace(/[µμ]/g, "u")
+  // toLowerCase turns Ω into ω — replace both (was Ω only, so the
+  // ohm symbol was stripped and "220Ω" never matched "220 ohm").
+  .replace(/[Ωω]/g, " ohm ")
   .replace(/[^a-z0-9]+/g, " ")
+  // ASCII unit forms both ways: "1000uf" = "1000 uf",
+  // "10k" = "10000" (so "10000 ohm" finds the 10k resistor).
+  .replace(/(\d+(?:\.\d+)?)k\b/g, (_m, n: string) => `${Number(n) * 1000} ${n}k`)
+  .replace(/(\d+(?:\.\d+)?)(uf|nf|pf|ohm|kohm|mm)\b/g, "$1$2 $1 $2")
+  .replace(/\s+/g, " ")
   .trim();
 
 /**

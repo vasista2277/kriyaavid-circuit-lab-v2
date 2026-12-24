@@ -3433,8 +3433,12 @@ export interface Check {
    *  Simulate in the pre-flight check — no fake readings, ever.
    *  advice = real-life safety note (motor direct from a pin, shared LED
    *  resistor…): shown in Checks, does NOT block the simulation, because
-   *  the simulator itself is safe — but a real board would not be. */
-  severity?: "error" | "warn" | "ok" | "advice";
+   *  the simulator itself is safe — but a real board would not be.
+   *  todo = display-only calm guidance during a guided build (pin not
+   *  wired YET); validateProject never emits it — App re-labels
+   *  not-yet-wired warnings while a Mentor build is incomplete, and
+   *  Run pre-flight still blocks on the underlying warning. */
+  severity?: "error" | "warn" | "ok" | "advice" | "todo";
   /** Part this issue belongs to, so the Checks panel can locate it. */
   compId?: string;
   /** Pin this issue is about, when one pin is responsible. */

@@ -5,7 +5,7 @@
 // fitting scale, centred. Pure maths so it is headless-testable at
 // 1440×900, 1280×720 and 390px before it ever reaches a screen.
 
-import { COMP_META, type Project } from "./circuit";
+import { COMP_META, pinDefs, pinLocalRotated, type Project } from "./circuit";
 import { planLabels, routeAllWiresFast, routeAndLabelCached } from "./layoutEngine";
 
 export interface BBox { minX: number; maxX: number; minZ: number; maxZ: number }
@@ -58,6 +58,22 @@ export function circuitBBox(project: Project): BBox {
       || c.type === "potentiometer" || c.type === "ultrasonic_hcsr04") {
       grow(box, c.x - 0.75, c.z - 0.95);
       grow(box, c.x + 0.75, c.z + 0.6);
+    }
+    // Every pin dot itself is part of the whole picture (live-tab
+    // error 2026-12-24: "See whole" cut breadboard rows f-j + minus
+    // rail). Frame all pin positions, plus the breadboard side
+    // letters / rail marks printed outside the body.
+    for (const pin of pinDefs(c.type)) {
+      const [lx, lz] = pinLocalRotated(c, pin);
+      grow(box, c.x + lx - 0.12, c.z + lz - 0.12);
+      grow(box, c.x + lx + 0.12, c.z + lz + 0.12);
+    }
+    if (c.type === "breadboard") {
+      const rot90 = ((c.props.rotation ?? 0) % 180 + 180) % 180 === 90;
+      const ex = rot90 ? 1.4 : 3.15;
+      const ez = rot90 ? 3.15 : 1.4;
+      grow(box, c.x - ex, c.z - ez);
+      grow(box, c.x + ex, c.z + ez);
     }
   }
   // Never route synchronously for a fit (boss: load stuck seconds):

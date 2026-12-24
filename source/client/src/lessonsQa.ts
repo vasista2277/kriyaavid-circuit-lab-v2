@@ -27,7 +27,7 @@ import { PIN_MODE, checkSketch, runSketch } from "./simulator";
 import { LESSONS71 } from "./lessons71";
 import { CATALOGUE71 } from "./catalogue";
 import { NOCODE250 } from "./nocode250";
-import { MENTOR_ITEMS, buildMentorPlan } from "./mentor";
+import { MENTOR_ITEMS, buildMentorPlan, diffBench, stepVerdict } from "./mentor";
 import { PROJECTS30 } from "./projects30";
 import { PROJECTS100 } from "./projects100";
 import { PROJECTS_MORE100 } from "./projectsMore100";
@@ -65,6 +65,7 @@ export interface QaReport {
   timer555: { passed: number; total: number };
   optics41: { passed: number; total: number };
   exactParts: { passed: number; total: number; components: number; types: number };
+  liveErrors: { passed: number; total: number };
   catalogue: {
     total: number;
     uniqueTitles: number;
@@ -587,8 +588,89 @@ export async function runLessonsQa(
     }
   }
 
+  // ---- Live-tab errors 2026-12-24 (Lessons 1-10, 10 screens) ----
+  // Extra wrong wires must block completion and be named; duplicate
+  // parts are judged by instance, never by type; equivalent
+  // ground/row holes count and are not "extra"; every plan carries
+  // explicit Safety + Test steps; Goal never leaks the answer.
+  const liveErrors = { passed: 0, total: 0 };
+  {
+    const assertLive = (ok: boolean, label: string) => {
+      liveErrors.total++;
+      if (ok) liveErrors.passed++;
+      else failures.push(`Live-tab: ${label}`);
+    };
+    const clone = (p: Project): Project => JSON.parse(JSON.stringify(p)) as Project;
+    const item3 = MENTOR_ITEMS.find((i) => i.id === "lesson-3");
+    if (item3) {
+      const plan3 = buildMentorPlan(item3);
+      const sol = clone(plan3.solution);
+      const bb = sol.components.find((c) => c.type === "breadboard");
+      const mos = sol.components.find((c) => c.type === "mosfet_module_irf520");
+      const servo = sol.components.find((c) => c.type === "servo");
+      const led = sol.components.find((c) => c.type === "led");
+      if (bb && mos && servo && led) {
+        const withExtra: Project = { ...sol, wires: [...sol.wires,
+          { id: "qa-x1", from: { comp: mos.id, pin: "GND" }, to: { comp: bb.id, pin: "5j" }, color: "#111111" },
+          { id: "qa-x2", from: { comp: servo.id, pin: "GND" }, to: { comp: bb.id, pin: "8i" }, color: "#111111" },
+          { id: "qa-x3", from: { comp: led.id, pin: "cathode" }, to: { comp: bb.id, pin: "10i" }, color: "#111111" }] };
+        const d = diffBench(plan3, withExtra);
+        assertLive(d.wiresCorrect === d.wiresTotal, "Lesson 3 extra wires: required wires still correct");
+        assertLive(d.extraWires.length === 3, `Lesson 3 extra wires named (got ${d.extraWires.length}: ${d.extraWires.join("; ")})`);
+        const checkStep = plan3.steps.find((st) => st.phase === "check");
+        const observeStep = plan3.steps.find((st) => st.phase === "observe");
+        const ctx = { running: true, ranFresh: true, serialStale: false };
+        if (checkStep) assertLive(stepVerdict(plan3, checkStep, withExtra, d, ctx, new Set()).status !== "done",
+          "Lesson 3 Check step not done with extra wires");
+        if (observeStep) assertLive(stepVerdict(plan3, observeStep, withExtra, d, ctx, new Set([observeStep.id])).status !== "done",
+          "Lesson 3 Observe not done with extra wires");
+        const clean = diffBench(plan3, sol);
+        assertLive(clean.extraWires.length === 0 && clean.wiresCorrect === clean.wiresTotal,
+          "Lesson 3 clean solution: no extra wires");
+      }
+    }
+    const item2 = MENTOR_ITEMS.find((i) => i.id === "lesson-2");
+    if (item2) {
+      const plan2 = buildMentorPlan(item2);
+      const sol = clone(plan2.solution);
+      const leds = sol.components.filter((c) => c.type === "led");
+      const second = leds[1];
+      if (second) {
+        const partial: Project = { ...sol, wires: sol.wires.filter((w) => w.from.comp !== second.id && w.to.comp !== second.id) };
+        const d = diffBench(plan2, partial);
+        assertLive(d.wires.filter((w) => w.status === "correct").length === d.wiresTotal - 2,
+          "Lesson 2 duplicate LEDs: unwired second LED wires not correct early");
+        assertLive(d.wires.every((w) => w.status !== "wrong-pin"),
+          "Lesson 2 duplicate LEDs: no false wrong-pin");
+        assertLive(d.extraWires.length === 0, "Lesson 2 partial build: no extra wires");
+      }
+      // Equivalent ground: reroute a -rail wire straight to board GND.
+      const board = sol.components.find((c) => BOARD_TYPES.has(c.type));
+      const gi = sol.wires.findIndex((w) => /^-\d+$/.test(w.to.pin) && board && w.from.comp !== board.id);
+      if (board && gi >= 0) {
+        const equiv = clone(sol);
+        const w = equiv.wires[gi];
+        if (w) w.to = { comp: board.id, pin: "GND" };
+        const d = diffBench(plan2, equiv);
+        assertLive(d.wiresCorrect === d.wiresTotal && d.extraWires.length === 0,
+          "Lesson 2 equivalent ground counts, not extra");
+      }
+    }
+    for (const item of MENTOR_ITEMS) {
+      const plan = buildMentorPlan(item);
+      assertLive(plan.steps.some((st) => st.phase === "safety"), `${item.title}: Safety step present`);
+      assertLive(plan.steps.some((st) => st.phase === "test"), `${item.title}: Test step present`);
+      const goal = plan.steps.find((st) => st.phase === "goal");
+      assertLive(Boolean(goal) && (!item.expected || !(goal?.body ?? "").includes(item.expected)),
+        `${item.title}: Goal does not leak expected output`);
+      const d = diffBench(plan, plan.solution);
+      assertLive(d.extraWires.length === 0 && d.wiresCorrect === d.wiresTotal,
+        `${item.title}: solution diff clean, no extra wires`);
+    }
+  }
+
   return {
     durationMs: performance.now() - started, lessons: L, nocode: N,
-    timer555, optics41, exactParts, catalogue, failures,
+    timer555, optics41, exactParts, liveErrors, catalogue, failures,
   };
 }

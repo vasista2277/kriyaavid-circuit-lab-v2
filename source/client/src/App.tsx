@@ -60,7 +60,7 @@ import {
 COMMON_PART_PRESETS, GROUP_MEMBERS, GROUP_OF, PART_GROUPS, VARIANT_EXPANDED_TOTAL,
 applyVariantProps, canonicalTileName, defaultVariantOf, ledCountBadge,
 exactPaletteVariant, exactPartName, exactPartSpec, exactPartsList,
-numericVariantHelp, parseCustomVariant, partMatchesSearch, tileDisplayName, variantOf,
+numericVariantHelp, parseCustomVariant, partMatchesExact, partMatchesSearch, tileDisplayName, variantOf,
 type CommonPartPreset,
 } from "./partCatalog";
 import { signatureOf } from "./sensorSignature";
@@ -680,6 +680,12 @@ function studentCard(
   const count = group ? `${group[1]}× ` : "";
   if (c.severity === "advice")
     return { what: "A real board needs one fix here.", how: "Ask your teacher, or tap Show me.", tip: true };
+  if (c.severity === "todo")
+    return {
+      what: `${partName} is still to connect — that is normal while you build.`,
+      how: c.pin ? `Mentor will name this wire: connect the ${displayPinName(c.pin)} pin when you reach it. Tap Show me to find it.` : "Mentor will name this wire when you reach it. Tap Show me to find the part.",
+      tip: true,
+    };
   if (t.includes("does not exist"))
     return {
       what: "One wire points at a pin that is not real.",
@@ -1176,7 +1182,16 @@ export function App() {
     custom: string;
     error: string;
   } | null>(null);
-  const lastTileClickRef = useRef<{ tileKey: string; at: number } | null>(null);
+  // Double-tap-to-place (live-tab error 2026-12-24): first tap opens
+  // the variant picker whose backdrop covers the tile, so the second
+  // tap used to hit the backdrop and just close. Remember the tile
+  // rect + exact variant; a backdrop tap inside that rect within
+  // 700ms is the second tap and places exactly one part.
+  const lastTileClickRef = useRef<{
+    tileKey: string; at: number;
+    rect?: { left: number; top: number; right: number; bottom: number };
+    type?: CompType; variant?: string;
+  } | null>(null);
   const [dragGhost, setDragGhost] = useState<{ type: CompType; x: number; y: number } | null>(null);
   const [serialStale, setSerialStale] = useState(false);
   // Serial generation bound to the netlist+code hash of its run: any edit
@@ -1634,11 +1649,36 @@ export function App() {
           : isPi ? "No Python program yet — open Sketch and write your program, then press Run"
                    : "No sketch yet — open Sketch and write setup() and loop(), then press Run" });
     }
+    // Calm guided-build guidance (live-tab error 2026-12-24): a
+    // freshly loaded Guided project showed red Checks errors for
+    // unwired firmware pins at Step 1. While a catalogue Mentor
+    // build is still incomplete, not-yet-wired warnings read as
+    // calm "still to connect" guidance — real faults (shorts,
+    // wrong pins, reversed parts, overvoltage) stay red errors.
+    // Display only: Run pre-flight re-validates and still blocks.
+    const mentorId = mentorItemIdForProjectName(project.name);
+    const mentorItem = mentorId ? mentorItemById(mentorId) : undefined;
+    if (mentorItem) {
+      const sol = buildMentorPlan(mentorItem).solution;
+      const incomplete = project.components.length < sol.components.length
+        || project.wires.length < sol.wires.length;
+      if (incomplete) {
+        const NOT_YET = /not wired|not fully wired|no wire connects|nothing is wired|floating input|rail is floating|is not connected|not connected yet/i;
+        for (let i = 0; i < list.length; i++) {
+          const c = list[i];
+          if (c && !c.ok && c.severity === "warn" && NOT_YET.test(c.text)) {
+            list[i] = { ...c, severity: "todo", text: `Still to connect: ${c.text}` };
+          }
+        }
+      }
+    }
     checksCacheRef.current = list;
     return list;
   }, [project, draggingComp]);
   // Advice = real-life safety notes; they never block Simulate.
-  const problems = checks.filter((c) => !c.ok && c.severity !== "advice");
+  // Todo = calm still-to-connect guidance during a guided build.
+  const problems = checks.filter((c) => !c.ok && c.severity !== "advice" && c.severity !== "todo");
+  const guidance = checks.filter((c) => !c.ok && c.severity === "todo");
   // Never show the empty-bench starter line once parts are placed.
   const visibleExplanation = project.components.length === 0
     ? project.explanation
@@ -1648,6 +1688,7 @@ export function App() {
   // header, dock tab, editor line and summary all agree on 0.
   const shownProblems = project.components.length ? problems : [];
   const shownAdvice = project.components.length ? advice : [];
+  const shownGuidance = project.components.length ? guidance : [];
 
   // SERIAL TRUTH: any wiring/code/component change while running stops
   // the simulation immediately and marks Serial stale with named
@@ -2125,11 +2166,26 @@ export function App() {
     }
   }, [serial]);
 
+  // Live-tab error 2026-12-24: opening Checks scrolled the page and
+  // replaced the Mentor view; closing needed Home to get back.
+  // Remember the exact page scroll on open, restore it on close —
+  // Mentor step and bench position come back exactly.
+  const checksReturnScrollRef = useRef<number | null>(null);
   const openChecks = useCallback(() => {
+    if (checksReturnScrollRef.current === null && typeof window !== "undefined")
+      checksReturnScrollRef.current = window.scrollY;
     setTab("checks");
     // Hard-block / Checks opens over the Mentor panel; Mentor
     // stays mounted underneath, Components stay left.
     setLayout((s) => layoutOnHardBlock(s, viewportWRef.current));
+  }, []);
+  const closeDock = useCallback(() => {
+    setShowCode(false);
+    const y = checksReturnScrollRef.current;
+    checksReturnScrollRef.current = null;
+    if (y !== null && typeof window !== "undefined") {
+      requestAnimationFrame(() => window.scrollTo({ top: y, behavior: "auto" }));
+    }
   }, []);
 
   const run = useCallback(async () => {
@@ -2737,6 +2793,32 @@ export function App() {
         ? { value: 512, unit: "%", vmin: 0, vmax: 100 }
         : {};
     if (variant) Object.assign(props, applyVariantProps(type, variant));
+    // Mentor placement seeds the solution's own settings (10-lane
+    // register): a sensor placed with generic 512/%/0-100 instead of
+    // its lesson label/unit/range/value broke rest-state truth and
+    // thresholds. Copy non-identity props from the first unmatched
+    // exact-variant solution part; identity (colour/ohms/volts/
+    // variant) is never copied, so wrong-variant teaching stands.
+    {
+      const mentorId = mentorItemIdForProjectName(proj.name);
+      const mentorItem = mentorId ? mentorItemById(mentorId) : undefined;
+      if (mentorItem) {
+        const sol = buildMentorPlan(mentorItem).solution;
+        const probeComp: Comp = { id: "__seed__", type, x: 0, z: 0, props };
+        const usedSol = new Set<string>();
+        for (const live of proj.components) {
+          const match = sol.components.find((sc) => !usedSol.has(sc.id) && partMatchesExact(live, sc));
+          if (match) usedSol.add(match.id);
+        }
+        const seed = sol.components.find((sc) => !usedSol.has(sc.id) && partMatchesExact(probeComp, sc));
+        if (seed) {
+          for (const key of ["label", "unit", "vmin", "vmax", "value", "value2", "distance", "angle"] as const) {
+            const v = seed.props[key];
+            if (v !== undefined) (props as Record<string, unknown>)[key] = v;
+          }
+        }
+      }
+    }
     if (!seated) {
       const probe: Comp = { id: "__new__", type, x: spot[0], z: spot[1], props };
       spot = nearestFreeSpot(proj, probe, spot, new Set());
@@ -3449,6 +3531,12 @@ export function App() {
         e.preventDefault();
         setShowCode((v) => !v);
       } else if (e.key === "Escape") {
+        // Live-tab error 2026-12-24: Escape closed Mentor and reset
+        // the lesson to Step 1 (prediction lost). Escape now closes
+        // ONE top layer only and NEVER closes Mentor — step,
+        // prediction and progress always survive.
+        if (variantPicker) { setVariantPicker(null); lastTileClickRef.current = null; return; }
+        if (showProjects || showLessons || showAppSettings) return; // their own Escape closes them
         const drag = dragRef.current;
         if (drag?.kind === "comp" && drag.moved) {
           // Restore parts + letters + wires exactly; leaving the
@@ -3466,16 +3554,16 @@ export function App() {
         setSelectedWireId(null);
         setShowSettings(false);
         // Esc closes ONE layer: Inspector, else the Sketch·Serial·
-        // Checks dock, else Mentor, else the palette.
-        if (inspectTypeRef.current) { setInspectType(null); applyLayout("closeSlot"); }
-        else if (layoutRef.current.tabs) applyLayout("closeTabs");
-        else if (layoutRef.current.slot !== "closed") applyLayout("closeSlot");
+        // Checks dock (restoring the exact scroll), else the
+        // palette. Mentor is never closed by Escape.
+        if (inspectTypeRef.current) { setInspectType(null); if (layoutRef.current.slot === "inspector") applyLayout("closeSlot"); }
+        else if (layoutRef.current.tabs) closeDock();
         else if (layoutRef.current.palette) applyLayout("closePalette");
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, redo, deleteSelected, selectedId, selectedWireId, fitTo, spreadOut, applyLayout, setInspectType]);
+  }, [undo, redo, deleteSelected, selectedId, selectedWireId, fitTo, spreadOut, applyLayout, setInspectType, variantPicker, showProjects, showLessons, showAppSettings, closeDock]);
 
   const isDesktopWidth = () =>
     typeof window !== "undefined"
@@ -5255,6 +5343,22 @@ export function App() {
           onPointerDown={(e) => {
             if (pinchRef.current) return;
             if ((e.target as Element).closest("[data-pin]")) return;
+            // Live-tab error 2026-12-24: tap pin -> tap breadboard
+            // hole missed the tiny hole, selected the breadboard and
+            // left wire mode hanging. While a wire is pending, a tap
+            // on the breadboard body completes to the nearest hole.
+            if (c.type === "breadboard" && pendingRef.current) {
+              const [hx, hz] = toBench(e.clientX, e.clientY);
+              const hole = nearestPin(hx, hz);
+              if (hole && hole.comp === c.id) {
+                e.stopPropagation();
+                const pending = pendingRef.current;
+                setPendingPin(null);
+                setWireHover(null);
+                completeWire(pending, hole);
+                return;
+              }
+            }
             e.stopPropagation();
             (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
             const [bx, bz] = toBench(e.clientX, e.clientY);
@@ -5301,7 +5405,7 @@ export function App() {
             <g key={pin}>
               <circle
                 data-pin={pin}
-                cx={lx} cy={lz} r={pinHitRadius(c.type)}
+                cx={lx} cy={lz} r={pendingPin && c.type === "breadboard" ? 0.18 : pinHitRadius(c.type)}
                 fill="transparent"
                 style={{ cursor: pendingPin ? "crosshair" : "grab", touchAction: "none" }}
                 onPointerDown={(e) => onPinPointerDown({ comp: c.id, pin }, e)}
@@ -5740,7 +5844,7 @@ export function App() {
               ? `Choose ${variantDef.label} for ${label}, current ${tileVariant}. Double-click or drag to place it.`
               : `Add ${label}`}
             title={`${fullName} — ${COMP_META[type].spec}`}
-            onClick={() => {
+            onClick={(e) => {
               preservePaletteScroll();
               if (!variantDef) {
                 addFromTile(type, tileVariant);
@@ -5748,13 +5852,17 @@ export function App() {
               }
               const now = Date.now();
               const last = lastTileClickRef.current;
-              if (last?.tileKey === tileKey && now - last.at < 450) {
+              if (last?.tileKey === tileKey && now - last.at < 700) {
                 lastTileClickRef.current = null;
                 setVariantPicker(null);
                 addFromTile(type, tileVariant);
                 return;
               }
-              lastTileClickRef.current = { tileKey, at: now };
+              const r = e.currentTarget.getBoundingClientRect();
+              lastTileClickRef.current = {
+                tileKey, at: now, type, variant: tileVariant,
+                rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+              };
               setVariantPicker({
                 tileKey, type, label, variant: tileVariant, custom: "", error: "",
               });
@@ -5867,7 +5975,21 @@ export function App() {
     };
     return (
       <div className="lab-variant-backdrop" role="presentation"
-        onClick={(e) => { if (e.target === e.currentTarget) closeVariantPicker(); }}>
+        onClick={(e) => {
+          if (e.target !== e.currentTarget) return;
+          const last = lastTileClickRef.current;
+          if (last?.type && last.rect && Date.now() - last.at < 700
+            && e.clientX >= last.rect.left && e.clientX <= last.rect.right
+            && e.clientY >= last.rect.top && e.clientY <= last.rect.bottom) {
+            // Second tap of a double-tap on the tile itself: place
+            // exactly one part with the tile's exact variant.
+            lastTileClickRef.current = null;
+            setVariantPicker(null);
+            addFromTile(last.type, last.variant);
+            return;
+          }
+          closeVariantPicker();
+        }}>
         <section
           className="lab-variant-popover"
           role="dialog"
@@ -6356,14 +6478,16 @@ export function App() {
             }}>
             {bench3d ? <>⬢ 2D</> : <>⬢ 3D</>}
           </button>
-          <button type="button" className={`${btnSecondary} lab-btn lab-checks ${project.components.length === 0 ? "lab-checks-empty" : problems.length ? "lab-checks-bad" : advice.length ? "lab-checks-advice" : "lab-checks-good"}`}
+          <button type="button" className={`${btnSecondary} lab-btn lab-checks ${project.components.length === 0 ? "lab-checks-empty" : problems.length ? "lab-checks-bad" : guidance.length ? "lab-checks-advice" : advice.length ? "lab-checks-advice" : "lab-checks-good"}`}
             aria-label={project.components.length === 0 ? "Open Checks — bench is empty"
               : problems.length ? `Open Checks — ${problems.length} wiring problems`
+              : guidance.length ? `Open Checks — still building, ${guidance.length} still to connect`
               : advice.length ? `Open Checks — can run, ${advice.length} real-life notes`
               : "Open Checks — all good"}
             onClick={() => openChecks()}>
             {project.components.length === 0 ? "Checks"
               : problems.length ? <>⚠ Checks <span aria-hidden className="inline-flex min-w-6 items-center justify-center rounded-full bg-[var(--burgundy)] px-1.5 py-0.5 text-xs font-extrabold leading-none text-white">{problems.length}</span></>
+              : guidance.length ? <>◐ Checks <span aria-hidden className="inline-flex min-w-6 items-center justify-center rounded-full bg-[var(--navy)] px-1.5 py-0.5 text-xs font-extrabold leading-none text-white">{guidance.length}</span></>
               : advice.length ? <>Checks <span aria-hidden className="inline-flex min-w-6 items-center justify-center rounded-full bg-[#b45309] px-1.5 py-0.5 text-xs font-extrabold leading-none text-white">{advice.length}</span></>
               : "✓ Checks"}
             {teacherMode && deviceCounts ? (
@@ -6664,7 +6788,7 @@ export function App() {
             {(() => {
               const placed = project.components.length > 0;
               const wired = project.wires.length > 0;
-              const checksClean = placed && wired && problems.length === 0;
+              const checksClean = placed && wired && problems.length === 0 && guidance.length === 0;
               const ranFresh = running && !serialStale && problems.length === 0;
               const observed = ranFresh && serial.length > 1;
               // Stars only for verified milestones: Checks-clean
@@ -6704,7 +6828,15 @@ export function App() {
               <button type="button" className={`${btnSecondary} min-h-11 min-w-11`} aria-label="Zoom out" disabled={view.k <= 0.25}
                 onClick={() => { viewDirtyRef.current = true; setView((v) => { const k = Math.max(0.25, v.k / 1.15); const r = k / v.k; return clampView({ k, x: v.x * r, y: v.y * r }); }); }}>－</button>
               <button type="button" className={`${btnSecondary} lab-see-whole`} aria-label="See whole circuit — fit it in the bench"
-                title="Fit the whole circuit on the bench" onClick={() => { fitTo(project, true); setStatus("Whole circuit in view."); }}>See whole</button>
+                title="Fit the whole circuit on the bench" onClick={() => {
+                  fitTo(project, true);
+                  // The bench box can sit below the fold (header +
+                  // toolbar above it) — "See whole" must also bring
+                  // the whole bench on screen, breadboard lower
+                  // rows and minus rail included.
+                  benchSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  setStatus("Whole circuit in view.");
+                }}>See whole</button>
               <span className="lab-zoom-pct text-sm font-bold text-[var(--dim)]" aria-live="polite" aria-label={`Zoom ${Math.round(view.k * 100)} percent`}>
                 {Math.round(view.k * 100)}%
               </span>
@@ -7124,7 +7256,7 @@ export function App() {
                       <circle
                         key={`hit-${c.id}-${pin}`}
                         cx={c.x + lx} cy={c.z + lz}
-                        r={pinHitRadius(c.type)}
+                        r={pendingPin && c.type === "breadboard" ? 0.18 : pinHitRadius(c.type)}
                         fill="transparent"
                         role={c.type === "breadboard" ? undefined : "button"}
                         aria-label={c.type === "breadboard" ? undefined : `${compLabel(c)} pin ${displayPinName(pin)}`}
@@ -7636,6 +7768,8 @@ export function App() {
                     ? "Tap Projects, pick a lesson, follow Mentor, then press Run."
                     : problems.length > 0
                       ? `⚠ ${problems.length} thing${problems.length > 1 ? "s" : ""} to fix. Tap Checks.`
+                      : guidance.length > 0
+                        ? `◐ Still building — ${guidance.length} still to connect. Follow Mentor.`
                       : serialStale
                         ? "■ Stopped. Press ▶ Run to see it work."
                         : "Ready. Press ▶ Run."}
@@ -7646,8 +7780,8 @@ export function App() {
               {detailedChecks ? (
               <ul className="mt-1 space-y-0.5 text-sm">
                 {checks.map((c, i) => (
-                  <li key={i} className={c.ok ? "text-[#1e7a46]" : "font-bold text-[var(--burgundy)]"}>
-                    {c.ok ? "✓" : "⚠"} {c.text}
+                  <li key={i} className={c.ok ? "text-[#1e7a46]" : c.severity === "todo" ? "font-semibold text-[var(--navy)]" : "font-bold text-[var(--burgundy)]"}>
+                    {c.ok ? "✓" : c.severity === "todo" ? "◐" : "⚠"} {c.text}
                   </li>
                 ))}
               </ul>
@@ -7656,7 +7790,8 @@ export function App() {
                 {project.components.length === 0
                   ? "Add a part to start."
                   : problems.length === 0
-                  ? (advice.length > 0 ? `✓ You can press Run. ${advice.length} real-life note${advice.length > 1 ? "s" : ""} in Checks.`
+                  ? (guidance.length > 0 ? `◐ Still building — ${guidance.length} still to connect. Follow Mentor step by step; Checks turns ✓ when every wire is in.`
+                    : advice.length > 0 ? `✓ You can press Run. ${advice.length} real-life note${advice.length > 1 ? "s" : ""} in Checks.`
                     : "✓ All good. You can press Run.")
                   : problems.length === 1 ? "1 thing to fix — open Checks." : `${problems.length} things to fix — open Checks.`}
               </p>
@@ -7764,12 +7899,20 @@ export function App() {
                   aria-expanded={showCode}
                   aria-controls={`panel-${key}`}
                   aria-label={key === "checks"
-                    ? `Checks, ${shownProblems.length} wiring problems${shownAdvice.length ? `, ${shownAdvice.length} real-life notes` : ""}`
+                    ? shownProblems.length
+                      ? `Checks, ${shownProblems.length} wiring problems${shownAdvice.length ? `, ${shownAdvice.length} real-life notes` : ""}`
+                      : shownGuidance.length
+                        ? `Checks, still building, ${shownGuidance.length} still to connect`
+                        : "Checks, all good"
                     : key === "serial"
                       ? `Serial Monitor — ${running ? "LIVE" : serialStale ? "old values, not live" : "no reading yet"}`
                       : isReadyCodeProject ? "Blocks + Code — ready code loaded, editable if you want, Restore ready code anytime" : "Blocks + Code — editable code editor"}
                   className={`lab-dock-tab ${selected && showCode ? "lab-dock-tab-on" : ""}`}
-                  onClick={() => { setTab(key); setShowCode(true); }}>
+                  onClick={() => {
+                    if (!showCode && checksReturnScrollRef.current === null && typeof window !== "undefined")
+                      checksReturnScrollRef.current = window.scrollY;
+                    setTab(key); setShowCode(true);
+                  }}>
                   {label}
                   {key === "serial" && (
                     <span aria-hidden className={`lab-serial-dot ${running ? "lab-serial-live" : serialStale ? "lab-serial-stale" : "lab-serial-unknown"}`}>
@@ -7779,6 +7922,9 @@ export function App() {
                   {key === "checks" && problems.length > 0 && project.components.length > 0 && (
                     <span aria-hidden className="lab-dock-badge">{problems.length}</span>
                   )}
+                  {key === "checks" && problems.length === 0 && guidance.length > 0 && project.components.length > 0 && (
+                    <span aria-hidden className="lab-dock-badge" style={{ background: "var(--navy)" }}>{guidance.length}</span>
+                  )}
                 </button>
                 );
               })}
@@ -7786,7 +7932,7 @@ export function App() {
             {showCode && (
             <button type="button" className={`${btnSecondary} lab-dock-close flex-none`} aria-expanded={showCode}
               aria-label="Close Blocks + Code, Serial and Checks panel — back to Mentor"
-              onClick={() => setShowCode(false)}>
+              onClick={closeDock}>
               ✕ Close
             </button>
             )}
@@ -8337,7 +8483,7 @@ export function App() {
                 )}
                 {detailedChecks ? (
                   <p className="mt-1 text-sm font-semibold">
-                    {shownProblems.filter((c) => c.severity === "error").length} problem(s) · {shownProblems.filter((c) => c.severity !== "error").length} warning(s) · {shownAdvice.length} real-life note(s)
+                    {shownProblems.filter((c) => c.severity === "error").length} problem(s) · {shownProblems.filter((c) => c.severity !== "error").length} warning(s) · {shownGuidance.length} still to connect · {shownAdvice.length} real-life note(s)
                     {checksRunAt ? ` · last re-run ${checksRunAt}` : " · live as you wire"}
                   </p>
                 ) : (
@@ -8345,7 +8491,9 @@ export function App() {
                     {project.components.length === 0
                       ? "Add a part to start."
                       : shownProblems.length === 0
-                        ? "All good. You can press Run."
+                        ? shownGuidance.length > 0
+                          ? `Still building — ${shownGuidance.length} still to connect`
+                          : "All good. You can press Run."
                         : shownProblems.length === 1
                           ? "1 thing to fix"
                           : `${shownProblems.length} things to fix`}
@@ -8355,12 +8503,14 @@ export function App() {
                   <button type="button" className={btnPrimary}
                     aria-label="Re-run checks"
                     onClick={() => {
-                      const all = validateProject(projectRef.current);
                       const empty = projectRef.current.components.length === 0;
-                      const list = empty ? [] : all.filter((c) => !c.ok && c.severity !== "advice");
-                      const notes = empty ? 0 : all.filter((c) => !c.ok && c.severity === "advice").length;
+                      const list = empty ? [] : problems;
+                      const todo = empty ? 0 : guidance.length;
+                      const notes = empty ? 0 : advice.length;
                       setChecksRunAt(new Date().toLocaleTimeString());
-                      setStatus(list.length === 0
+                      setStatus(list.length === 0 && todo > 0
+                        ? `◐ Checks re-run: no faults — ${todo} still to connect. Follow Mentor; Run unlocks when every wire is in.`
+                        : list.length === 0
                         ? `✓ Checks re-run: 0 problems${notes ? ` (${notes} real-life note${notes > 1 ? "s" : ""} — Simulate still runs)` : ""} — press ▶ Run.`
                         : `Checks re-run: ${list.length} wiring problem${list.length > 1 ? "s" : ""}. Simulate stays blocked until fixed.`);
                     }}>
@@ -8459,9 +8609,14 @@ export function App() {
                 )}
                 {!detailedChecks && (
                   <>
-                    {problems.length === 0 && project.components.length > 0 && (
+                    {problems.length === 0 && guidance.length === 0 && project.components.length > 0 && (
                       <p className="mt-2 rounded-xl bg-[#eaf7ee] px-3 py-2 text-base font-bold text-[#1e7a46]">
                         ✓ All checks passed. You can press Run.
+                      </p>
+                    )}
+                    {problems.length === 0 && guidance.length > 0 && project.components.length > 0 && (
+                      <p className="mt-2 rounded-xl bg-[var(--surface2)] px-3 py-2 text-base font-bold text-[var(--navy)]">
+                        ◐ No faults — you are still building. {guidance.length} still to connect, Mentor names each wire.
                       </p>
                     )}
                     {project.components.length === 0 && (
@@ -8470,13 +8625,13 @@ export function App() {
                       </p>
                     )}
                     <ul className="mt-2 space-y-2" aria-label="Things to fix">
-                      {[...shownProblems, ...shownAdvice].map((c, i) => {
+                      {[...shownProblems, ...shownGuidance, ...shownAdvice].map((c, i) => {
                         const comp = project.components.find((x) => x.id === c.compId);
                         const card = studentCard(c, comp ? compLabel(comp) : "A part", isReadyCodeProject);
                         return (
                           <li key={`s${i}`} className={`w-full min-w-0 rounded-2xl border-2 px-3 py-2 [overflow-wrap:anywhere] ${card.tip ? "border-[var(--navy)] bg-[var(--surface2)]" : "border-[var(--gold)] bg-[var(--warm)]"}`}>
                             <p className="text-xs font-extrabold uppercase tracking-wide text-[var(--burgundy)]">
-                              {card.tip ? "Tip" : i === 0 ? "Fix this first" : `Then fix ${i + 1}`}
+                              {c.severity === "todo" ? "Still to connect" : card.tip ? "Tip" : i === 0 ? "Fix this first" : `Then fix ${i + 1}`}
                             </p>
                             <p className="mt-0.5 text-base font-bold">{card.what}</p>
                             <p className="text-sm font-semibold">{card.how}
@@ -8493,7 +8648,12 @@ export function App() {
                     </ul>
                   </>
                 )}
-                {detailedChecks && shownProblems.length === 0 && project.components.length > 0 && (
+                {detailedChecks && shownProblems.length === 0 && shownGuidance.length > 0 && project.components.length > 0 && (
+                  <p className="mt-2 rounded-xl bg-[var(--surface2)] px-3 py-2 text-sm font-bold text-[var(--navy)]">
+                    ◐ Still building — no faults, {shownGuidance.length} still to connect. Mentor names each wire; Run unlocks when every wire is in.
+                  </p>
+                )}
+                {detailedChecks && shownProblems.length === 0 && shownGuidance.length === 0 && project.components.length > 0 && (
                   <p className="mt-2 rounded-xl bg-[#eaf7ee] px-3 py-2 text-sm font-bold text-[#1e7a46]">
                     ✓ Checks clean — every part is powered and connected, so Serial readings are real for this circuit + code. Press ▶ Run.
                     {advice.length > 0 && ` (${advice.length} real-life note${advice.length > 1 ? "s" : ""} below — the simulation runs, a real board needs the fix.)`}
@@ -8533,6 +8693,22 @@ export function App() {
                         </ul>
                       </>
                     )}
+                  </>
+                )}
+                {detailedChecks && guidance.length > 0 && (
+                  <>
+                    <h4 className="mt-3 text-sm font-extrabold text-[var(--navy)]">◐ Still to connect (guided build in progress — not a fault)</h4>
+                    <ul className="mt-1 space-y-1.5">
+                      {guidance.map((c, i) => (
+                        <li key={`g${i}`}>
+                          <button type="button" className="min-h-11 w-full rounded-xl border border-[var(--navy)] bg-[var(--surface2)] px-3 py-2 text-left text-sm font-semibold text-[var(--navy)]"
+                            aria-label={`Locate still-to-connect: ${c.text}`}
+                            onClick={() => locateCheck(c)}>
+                            ◐ {c.text} <span className="font-extrabold underline">Locate part</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
                   </>
                 )}
                 {detailedChecks && advice.length > 0 && (
@@ -8647,6 +8823,7 @@ export function App() {
                       · Mentor {qaReport.catalogue.mentorPlans}/568
                       · shared-template code groups {qaReport.catalogue.duplicateCodeGroups} (lessons strict 0)
                       <br />Exact variant all parts: {qaReport.exactParts.passed}/{qaReport.exactParts.total} · {qaReport.exactParts.components} components in 568 projects · {qaReport.exactParts.types} palette types · wrong variant never ticks
+                      <br />Live-tab errors (extra wires named + block, duplicate-instance, equivalent ground, Safety+Test every plan, Goal no leak): {qaReport.liveErrors.passed}/{qaReport.liveErrors.total}
                       · {(qaReport.durationMs / 1000).toFixed(1)}s · device HOLD 0/29 · bench HOLD 0/568
                     </p>
                     {qaReport.failures.length > 0 && (
@@ -9169,10 +9346,10 @@ export function App() {
                   )}
                 </div>
                 <h3 className="mt-5 text-base font-extrabold text-[var(--navy)]">
-                  🧭 Mentor + Lessons-blank regression — all 318
+                  🧭 Mentor + Lessons-blank regression — all 568
                 </h3>
                 <p className="mt-1 text-sm text-[var(--dim)]">
-                  Registry must read 71 lessons + 30 classic + 100 new + 100 more + 7 examples + 10 Pi = 318;
+                  Registry must read 250 Non-Microcontroller + 71 lessons + 30 classic + 100 new + 100 more + 7 examples + 10 Pi = 568;
                   every item derives ≥10 mentor steps from its real parts/wiring/code; following the
                   mentor steps from a blank bench (student-placed parts, mentor wires, mentor code)
                   must reach Checks-clean with every wire verdict correct. This is also the permanent
@@ -9181,7 +9358,7 @@ export function App() {
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <button type="button" className={btnPrimary}
-                    aria-label="Run mentor verification for all 318 items"
+                    aria-label="Run mentor verification for all 568 items"
                     disabled={mentorVerifyBusy}
                     onClick={() => {
                       setMentorVerifyBusy(true);
@@ -9189,23 +9366,23 @@ export function App() {
                         .then((r) => {
                           setMentorVerify(r);
                           setStatus(r.failures.length === 0
-                            ? `🧭 Mentor verify: registry ${r.registry}/318 (lessons ${r.byKind.lesson}/71) · plans ${r.plansOk}/318 · mentor-follow from blank ${r.mentorFollowOk}/318 · min ${r.minSteps} steps — all clean.`
+                            ? `🧭 Mentor verify: registry ${r.registry}/568 (Non-Microcontroller ${r.byKind.nocode}/250 · lessons ${r.byKind.lesson}/71) · plans ${r.plansOk}/568 · mentor-follow from blank ${r.mentorFollowOk}/568 · min ${r.minSteps} steps — all clean.`
                             : `🧭 Mentor verify: ${r.failures.length} failure(s) named in Checks — nothing hidden.`);
                         })
                         .catch((e: unknown) => setStatus(`🧭 Mentor verify could not finish: ${e instanceof Error ? e.message : String(e)}`))
                         .finally(() => setMentorVerifyBusy(false));
                     }}>
-                    {mentorVerifyBusy ? "Verifying mentor…" : "🧭 Verify mentor 318"}
+                    {mentorVerifyBusy ? "Verifying mentor…" : "🧭 Verify mentor 568"}
                   </button>
                 </div>
                 {mentorVerify && (
                   <div className="mt-2" role="status" aria-label="Mentor verification result">
                     <p className={`rounded-xl px-3 py-2 text-sm font-extrabold ${mentorVerify.failures.length === 0 ? "bg-[#eaf7ee] text-[#1e7a46]" : "bg-[#fdf0f0] text-[#c62828]"}`}>
-                      {mentorVerify.failures.length === 0 ? "✓" : "⚠"} Registry {mentorVerify.registry}/318
-                      (lessons {mentorVerify.byKind.lesson}/71 · classic {mentorVerify.byKind.classic}/30 ·
+                      {mentorVerify.failures.length === 0 ? "✓" : "⚠"} Registry {mentorVerify.registry}/568
+                      (Non-Microcontroller {mentorVerify.byKind.nocode}/250 · lessons {mentorVerify.byKind.lesson}/71 · classic {mentorVerify.byKind.classic}/30 ·
                       new {mentorVerify.byKind.new}/100 · more {mentorVerify.byKind.more}/100 · examples {mentorVerify.byKind.example}/7 ·
-                      Pi {mentorVerify.byKind.pi}/10) · plans {mentorVerify.plansOk}/318 ·
-                      mentor-follow from blank {mentorVerify.mentorFollowOk}/318 ·
+                      Pi {mentorVerify.byKind.pi}/10) · plans {mentorVerify.plansOk}/568 ·
+                      mentor-follow from blank {mentorVerify.mentorFollowOk}/568 ·
                       min {mentorVerify.minSteps} steps/item · {(mentorVerify.durationMs / 1000).toFixed(1)}s
                     </p>
                     {mentorVerify.failures.length > 0 && (

@@ -19,9 +19,13 @@ export function normalizeSearchText(input: string): string {
     .toLowerCase()
     .replace(/Ω/g, " ohm ")
     .replace(/ω/g, " ohm ")
-    .replace(/µ/g, "u")
+    .replace(/[µμ]/g, "u")
     .replace(/[–—−]/g, "-")
     .replace(/[^a-z0-9]+/g, " ")
+    // ASCII unit forms both ways: "1000uf" = "1000 uf",
+    // "10k" = "10000" (so "10000 ohm" finds 10k projects).
+    .replace(/(\d+(?:\.\d+)?)k\b/g, (_m, n: string) => `${Number(n) * 1000} ${n}k`)
+    .replace(/(\d+(?:\.\d+)?)(uf|nf|pf|ohm|kohm)\b/g, "$1$2 $1 $2")
     .replace(/\s+/g, " ")
     .trim();
 }

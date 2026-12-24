@@ -2,7 +2,6 @@
 // 20 Std 11-12 + 20 mixed/Pi Python) for KRIYAAVID Circuit Lab.
 // Catalogue 218 + 100 = 318. Original clean-room code from the
 // 50-lane specs in ~/workspace/kriyaavid/space-100more-mentor/.
-// Drive slot: boss file https://drive.google.com/file/d/105k879BN9XpBP5Pd_gwoZzMfrjf80a9C/view
 // was inaccessible (file-not-found / 401) — contents NOT claimed.
 // Boss: share it Viewer to the connected account or "Anyone with
 // the link" Viewer, then tell Jason; it will be diffed in once.
@@ -2696,7 +2695,7 @@ export const PROJECTS_MORE100: ProjectMore[] = withBenchParts(SPECS.map((s,i)=>(
   goal:`Build ${s.title} step by step: understand it first, collect parts, then place and wire one part at a time, read the code, check, then Run. Watch for: ${s.on}.`,
   parts:partsOf(s),
   wiring:wiringOf(s),
-  challenge:`Change the threshold ${s.thr} ${s.unit} in code or blocks, predict first, then Run again. Drive slot: if boss shares the Drive file, compare one idea.`,
+  challenge:`Change the threshold ${s.thr} ${s.unit} in code or blocks, predict first, then Run again.`,
   expected:`Run → ${s.label} value prints live; LED/buzzer/servo shows “${s.on}” or “${s.off}”. Disconnect → UNKNOWN/STALE.`,
   build:()=> s.kind.startsWith("pi") ? buildPi(s,i) : buildArduino(s),
 })));

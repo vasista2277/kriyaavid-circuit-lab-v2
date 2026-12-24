@@ -125,10 +125,10 @@ export type MacroPhase = (typeof MACRO_PHASES)[number]["id"];
 
 export function macroPhaseOf(stepPhase: string): MacroPhase {
   switch (stepPhase) {
-    case "goal": return "understand";
+    case "goal": case "safety": return "understand";
     case "parts": return "parts";
     case "place": case "wire": case "check": return "build";
-    case "run": case "observe": return "run";
+    case "run": case "observe": case "test": return "run";
     default: return "reflect";
   }
 }
