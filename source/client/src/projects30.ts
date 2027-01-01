@@ -31,6 +31,7 @@ function power(t: Bench, c: Comp): void {
   // OV7670 3V3 pin takes board 3.3V only; other named modules take the
   // 5V rail on their real power silk (VCC/VIN/VDD/VS/+5V/+ via alias).
   if (c.type === "camera_module") t.b.wire(t.ard, "3.3V", c, "3V3", "#e63946");
+  else if (["bme280_env","bmp280","mpu6050","rfid_rc522","nrf24l01_radio","wifi_esp01","apds9960_gesture"].includes(c.type)) t.b.wire(t.ard, "3.3V", c, "VCC", "#e63946"); // 3.3V-only chips
   else t.b.wire(t.bb, `+${rail(t)}`, c, "VCC", "#e63946");
   t.b.wire(c, "GND", t.bb, `-${rail(t)}`, "#111111");
 }
@@ -1005,7 +1006,7 @@ void loop() {
     title: "Bluetooth Robot (Virtual)", band: "Std 11–12",
     goal: "Drive a two-motor robot from a simulated Bluetooth command slider.",
     parts: ["Controller Board", "Breadboard", "Bluetooth Module (virtual)", "Motor Driver", "2× DC Motor"],
-    wiring: ["Bluetooth VCC/GND rails, TX → D12, RX ← D13 (UART crossed, virtual link; D10 drives a motor).", "Driver IN1 ← D9 (PWM speed), IN2 ← D4 LOW, IN3 ← D10 (PWM), IN4 ← D8 LOW; motors on OUT1/OUT2 and OUT3/OUT4."],
+    wiring: ["Bluetooth VCC/GND rails, TX → D12, RX ← D13 through 1kΩ/2kΩ divider (RX logic is 3.3V; virtual link; D10 drives a motor).", "Driver IN1 ← D9 (PWM speed), IN2 ← D4 LOW, IN3 ← D10 (PWM), IN4 ← D8 LOW; motors on OUT1/OUT2 and OUT3/OUT4."],
     challenge: "Add command letters F/B/L/R/S sent through Serial input.",
     expected: "Run → move the virtual Bluetooth command slider and both robot motors drive/turn/stop; Serial names each command (simulated, no real Bluetooth).",
     build: () => {
@@ -1013,7 +1014,13 @@ void loop() {
       const bt = t.b.add("bluetooth_module", 2.85, -2.05, { label: "Bluetooth (virtual)", value: 120, unit: "% command", vmin: 0, vmax: 100 });
       power(t, bt);
       t.b.wire(bt, "TX", t.ard, "D12", "#2d7bff");
-      t.b.wire(t.ard, "D13", bt, "RX", "#9b5de5");
+      // HC-06 RX logic is 3.3V: 1k/2k divider from board TX (D13).
+      const d1 = t.b.add("resistor", 3.7, -1.5, { resistance: 1000, label: "RX Divider 1k" });
+      const d2 = t.b.add("resistor", 4.55, -1.5, { resistance: 2000, label: "RX Divider 2k" });
+      t.b.wire(t.ard, "D13", d1, "A", "#9b5de5");
+      t.b.wire(d1, "B", bt, "RX", "#9b5de5");
+      t.b.wire(bt, "RX", d2, "A", "#8d99ae");
+      t.b.wire(d2, "B", t.bb, `-${rail(t)}`, "#111111");
       drivers(t);
       return finish(t, "Bluetooth Robot (Virtual)", `// Bluetooth Robot (VIRTUAL link, simulated) — KRIYAAVID (Std 11-12)
 #include <SoftwareSerial.h>

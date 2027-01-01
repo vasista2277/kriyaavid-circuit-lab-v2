@@ -198,7 +198,7 @@ export function formRows(): FormRow[] {
 // ------------------------------------------------------------ catalogue
 const COLLECTION_OF: Record<string, string> = {
   lesson: "lessons71", classic: "classic30", new: "new100",
-  more: "more100", example: "examples7", pi: "pi10",
+  more: "more100", example: "examples7", pi: "pi10", nocode: "nocode250",
 };
 export interface CatalogueRow {
   id: string; mentorId: string; title: string; collection: string;
@@ -207,13 +207,15 @@ export interface CatalogueRow {
   buildSha256: string;
 }
 let catalogueCache: CatalogueRow[] | null = null;
-/** All 318 catalogue items, each BUILT and validated at export time.
- *  buildSha256 covers the item identity + its built circuit signature,
- *  so a silent catalogue change changes the row hash and BUILD_ID. */
+/** All 568 catalogue items (318 coded + 250 No-Code), each BUILT and
+ *  validated at export time. buildSha256 covers identity, goal/
+ *  safety/expected/challenge/parts text, component props (ohms,
+ *  colour, volts) and wires/code, so any silent change moves
+ *  BUILD_ID (lane20: hash was blind to 250 items and all props). */
 export function catalogueRows(): CatalogueRow[] {
   if (catalogueCache) return catalogueCache;
   const counters: Record<string, number> = {};
-  catalogueCache = MENTOR_ITEMS.filter((i) => i.kind !== "nocode").map((item) => { // evidence bundle scope: 318 coded items; 250 no-code proved by QA lab
+  catalogueCache = MENTOR_ITEMS.map((item) => {
     const collection = COLLECTION_OF[item.kind] ?? item.kind;
     counters[collection] = (counters[collection] ?? 0) + 1;
     const built = item.build();
@@ -221,7 +223,14 @@ export function catalogueRows(): CatalogueRow[] {
       .filter((c) => !c.ok && c.severity === "error").length;
     const signature = [
       item.id, item.title, collection, item.band, built.name,
-      built.components.map((c) => `${c.type}@${c.x},${c.z}`).join(";"),
+      item.goal, item.safety ?? "", item.expected ?? "", item.challenge ?? "",
+      (item.parts ?? []).join(" "),
+      built.components.map((c) => {
+        const props = Object.entries(c.props as Record<string, unknown>)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([k, v]) => `${k}=${String(v)}`).join(",");
+        return `${c.type}@${c.x},${c.z}[${props}]`;
+      }).join(";"),
       built.wires.map((w) => `${w.from.comp}.${w.from.pin}>${w.to.comp}.${w.to.pin}`).join(";"),
       built.code,
     ].join("\n");
@@ -341,7 +350,7 @@ export const canonicalPins = (): string =>
  *  so seeding random() or changing driver/divider/GSM/relay truth
  *  moves BUILD_ID even when registry/forms/pins are unchanged. */
 export const canonicalSimulator = (): string =>
-  "bundle-v5|random-default-seed=1|lcg=1103515245+12345|randomSeed-reseeds|run-input-profile=v4-fixed|run-rerun=2|csv-pin-cells-exact|elec=mosfet-driver-heavy-load+echo-1k2k-divider+gsm-virtual-own-4v+relay-low-voltage-recognised|bench=fast-first-async-settle-budget12+transform-only-drag+wiring-kept|bom-ui-removed\n";
+  "bundle-v6-568|mentor-false-correct-fix+code-gating+coach-exact+contention+logic-truth+vin-distinct+pressed-short+overvoltage-any-pin+near-short+i2c-bus+faultlab20+search-visible|random-default-seed=1|lcg=1103515245+12345|randomSeed-reseeds|run-input-profile=v4-fixed|run-rerun=2|csv-pin-cells-exact|elec=mosfet-driver-heavy-load+echo-1k2k-divider+gsm-virtual-own-4v+relay-low-voltage-recognised|bench=fast-first-async-settle-budget12+transform-only-drag+wiring-kept|bom-ui-removed\n";
 export function provenanceHashes() {
   return {
     registrySha256: sha256Hex(canonicalRegistry()),
@@ -357,7 +366,10 @@ export function provenanceHashes() {
 export const BUILD_ID = (() => {
   const h = provenanceHashes();
   const root = sha256Hex([h.registrySha256, h.formsSha256, h.catalogueSha256, h.pinsSha256, h.simulatorSha256].join("\n"));
-  return `KCL-2026-12-20-207t-384f-318c-sha256-${root.slice(0, 16)}`;
+  const types = Object.keys(COMP_META).length;
+  const forms = formRows().length;
+  const cat = catalogueRows().length;
+  return `KCL-${types}t-${forms}f-${cat}c-sha256-${root.slice(0, 16)}`;
 })();
 
 // ------------------------------------------------------- delta 390->384

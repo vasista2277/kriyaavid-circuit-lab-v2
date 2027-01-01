@@ -105,7 +105,17 @@ function module_(t: Bench, type: CompType, label: string, x: number, z: number, 
   const rxPin = pin.startsWith("D") ? pin : "D10";
   const txPin = rxPin === "D12" ? "D13" : "D11";
   t.b.wire(c, "TX", t.ard, rxPin, "#2d7bff");
-  t.b.wire(t.ard, txPin, c, "RX", "#9b5de5");
+  if (type === "bluetooth_module" || type === "hc05_bluetooth") {
+    // HC-05/HC-06 RX logic is 3.3V: 1k/2k divider from board TX.
+    const d1 = t.b.add("resistor", x + 0.85, z + 0.55, { resistance: 1000, label: "RX Divider 1k" });
+    const d2 = t.b.add("resistor", x + 1.7, z + 0.55, { resistance: 2000, label: "RX Divider 2k" });
+    t.b.wire(t.ard, txPin, d1, "A", "#9b5de5");
+    t.b.wire(d1, "B", c, "RX", "#9b5de5");
+    t.b.wire(c, "RX", d2, "A", "#8d99ae");
+    t.b.wire(d2, "B", t.bb, `-${nextRail()}`, "#111111");
+  } else {
+    t.b.wire(t.ard, txPin, c, "RX", "#9b5de5");
+  }
   if (type === "lora_module") {
     // E32 transparent UART mode: M0=M1=LOW (GND), AUX = ready output.
     t.b.wire(c, "M0", t.bb, `-${nextRail()}`, "#111111");
@@ -995,7 +1005,7 @@ void loop() {
       dhtPart.props.value2 = 562;
       if (n === 36) {
         const bmp = t.b.add("bmp280", 2.7, -0.75, { label: "BMP280 Pressure", value: 512, unit: "hPa", vmin: 900, vmax: 1100 });
-        t.b.wire(t.bb, `+${nextRail()}`, bmp, "VCC", "#e63946");
+        t.b.wire(t.ard, "3.3V", bmp, "VCC", "#e63946"); // BMP280 3.3V only
         t.b.wire(t.ard, "A4", bmp, "SDA", "#2d7bff");
         t.b.wire(t.ard, "A5", bmp, "SCL", "#9b5de5");
         t.b.wire(bmp, "GND", t.bb, `-${nextRail()}`, "#111111");

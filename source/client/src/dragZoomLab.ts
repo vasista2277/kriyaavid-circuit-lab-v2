@@ -113,17 +113,24 @@ export async function runDragZoom25(
       fail("DZ-DOM", "label drag transform", `centring lost: ${t}`);
     }
   }
-  // Letters are bench units, NO clamp: 4x px-per-unit = exactly 4x
-  // letter, at tiny and huge zooms alike (boss 2026-12-21).
-  for (const base of [8, 40, 160]) {
+  // Letters are bench units above a readability floor (lane17 P2):
+  // 4x px-per-unit = exactly 4x letter once above the floor, and
+  // at tiny zoom the floor holds (pin/power >=6.5px, name >=7.5px,
+  // board title >=8.5px) so phone fit never paints 3px pin names.
+  for (const base of [40, 160]) {
     const a = labelFontPx(0.5, false, base);
     const b = labelFontPx(2, false, base * 4);
     for (const key of ["boardTitle", "name", "pin", "power"] as const) {
       if (Math.abs(b[key] / a[key] - 4) > 0.001) {
-        fail("DZ-FONT", "label bench-units no clamp",
+        fail("DZ-FONT", "label bench-units above floor",
           `${key} at ${base}px/unit: ${a[key]} -> ${b[key]} (not 4x)`);
       }
     }
+  }
+  const tiny = labelFontPx(0.25, false, 8);
+  if (tiny.pin < 6.5 || tiny.power < 6.5 || tiny.name < 7.5 || tiny.boardTitle < 8.5) {
+    fail("DZ-FONT-FLOOR", "label readability floor",
+      `tiny zoom fonts ${JSON.stringify(tiny)} below floor`);
   }
   // GPIO12: scan the whole 318 catalogue, not just the 25.
   let gpio12Projects = 0;

@@ -2687,7 +2687,13 @@ html, body, .hatch-space-root, [data-generated-space-root] {
 /* Phone landscape: bench hero, slim chrome, sheets above game bar */
 @media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
   .lab-bench-table-wrap { height: calc(100svh - 196px); min-height: 200px; }
-  .lab-palette, .lab-mentor-wrap { bottom: calc(78px + env(safe-area-inset-bottom, 0px)); max-height: calc(100svh - 96px); }
+  /* Side sheet, not full-width cover: bench stays visible on the
+     left while Mentor/Parts open on the right (lane18). */
+  .lab-palette, .lab-mentor-wrap {
+    left: auto; right: calc(8px + env(safe-area-inset-right, 0px));
+    width: min(420px, 52vw);
+    bottom: calc(78px + env(safe-area-inset-bottom, 0px)); max-height: calc(100svh - 96px);
+  }
   .lab-palette-card { max-height: calc(100svh - 96px); }
   .lab-palette-scroll { max-height: calc(100svh - 228px); }
   .lab-dock[data-panel-mode="open"] { bottom: calc(78px + env(safe-area-inset-bottom, 0px)); max-height: calc(100svh - 96px); }

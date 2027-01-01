@@ -854,7 +854,7 @@ export function boardPins(layout: BoardLayout): string[] {
   return [...layout.top, ...layout.bottom, ...(layout.right ?? [])];
 }
 const POWER_LOGICAL: Record<string, string> = {
-  "5V": "5V", "5V2": "5V", VIN: "5V", VSYS: "5V", VBUS: "5V", VCC: "5V", IOREF: "5V",
+  "5V": "5V", "5V2": "5V", VIN: "VIN", VSYS: "5V", VBUS: "5V", VCC: "5V", IOREF: "IOREF",
   "3.3V": "3.3V", "3.3V2": "3.3V", "3V3": "3.3V", "3V3_2": "3.3V", "3V3_3": "3.3V", RST: "RESET",
   GND: "GND", GND2: "GND", GND3: "GND", GND4: "GND", GND5: "GND",
   GND6: "GND", GND7: "GND", GND8: "GND", AGND: "GND",
@@ -1802,8 +1802,72 @@ export function buildGraph(
     }
     return false;
   };
+  const logicLevel = (compId: string, pin: string): boolean | null => {
+    // Direct-net level: supply = HIGH, ground = LOW, board pin driven
+    // by code = its pinValue, sensor output = signalValue. Floating
+    // (no net to any of those) = null, never a guessed level.
+    for (const node of reachable(g, nodeKey(compId, pin)).keys()) {
+      const [comp, pp] = splitNode(node);
+      if (!pp || comp === compId) continue;
+      const src = project.components.find((x) => x.id === comp);
+      if (!src) continue;
+      if (board && comp === board.id) {
+        if (pp === "5V" || pp === "3.3V") return true;
+        if (pp === "GND") return false;
+        if (/^D\d+$/.test(pp) && pinValues[pp] !== undefined) return (pinValues[pp] ?? 0) > 30;
+      }
+      if ((BATTERY_TYPES.has(src.type) || src.type === "solar_panel") && pp === "+") return true;
+      if ((BATTERY_TYPES.has(src.type) || src.type === "solar_panel") && pp === "-") return false;
+    }
+    return null;
+  };
+  const icPowered = (c: Comp): boolean => {
+    const supply = pinDefs(c.type).includes("VCC") ? "VCC" : "VDD";
+    return logicLevel(c.id, supply) === true && logicLevel(c.id, "GND") === false;
+  };
   for (const c of project.components) {
-    if (c.type === "timer_ne555") {
+    if (c.type === "ic_74hc08_and" || c.type === "ic_74hc04_not") {
+      // Truth-table conduction (lane09 B1): Y sources from VCC only
+      // when the gate equation is true. Floating input = no output.
+      if (icPowered(c)) {
+        const gates = c.type === "ic_74hc08_and" ? [1, 2, 3, 4] : [1, 2, 3, 4, 5, 6];
+        for (const n of gates) {
+          const a = logicLevel(c.id, `${n}A`);
+          const out = c.type === "ic_74hc08_and"
+            ? (a === true && logicLevel(c.id, `${n}B`) === true)
+            : a === false;
+          if (out) addDirected(nodeKey(c.id, "VCC"), nodeKey(c.id, `${n}Y`), "transistor");
+          else if (a !== null) addDirected(nodeKey(c.id, `${n}Y`), nodeKey(c.id, "GND"), "transistor");
+        }
+      }
+    } else if (c.type === "shift_register_74hc595") {
+      // Byte state: code shiftOut (pinValues SHIFT<dataPin>) wins,
+      // else the byte slider. OE HIGH = outputs off, MR LOW = clear.
+      if (icPowered(c) && logicLevel(c.id, "OE") !== true) {
+        let byte: number | null = null;
+        for (const w of project.wires) {
+          const ends = [w.from, w.to];
+          const dataEnd = ends.find((e) => e.comp === c.id && (e.pin === "DATA" || e.pin === "DS"));
+          const boardEnd = ends.find((e) => board && e.comp === board.id);
+          if (dataEnd && boardEnd) {
+            const m = /^D(\d+)$/.exec(logicalBoardPin(board?.type ?? "arduino_uno", boardEnd.pin));
+            if (m && pinValues[`SHIFT${m[1]}`] !== undefined) byte = pinValues[`SHIFT${m[1]}`] ?? null;
+          }
+        }
+        if (byte === null) byte = Math.max(0, Math.min(255, Math.round(c.props.value ?? 0)));
+        if (logicLevel(c.id, "MR") === false) byte = 0;
+        for (let i = 0; i < 8; i++) {
+          if ((byte >> i) & 1) addDirected(nodeKey(c.id, "VCC"), nodeKey(c.id, `Q${i}`), "transistor");
+          else addDirected(nodeKey(c.id, `Q${i}`), nodeKey(c.id, "GND"), "transistor");
+        }
+      }
+    } else if (c.type === "ic_cd4017_counter") {
+      if (icPowered(c)) {
+        const count = Math.max(0, Math.min(9, Math.round(c.props.value ?? 0)));
+        addDirected(nodeKey(c.id, "VCC"), nodeKey(c.id, `Q${count}`), "transistor");
+        if (count < 5) addDirected(nodeKey(c.id, "VCC"), nodeKey(c.id, "CO"), "transistor");
+      }
+    } else if (c.type === "timer_ne555") {
       // NE555 astable truth (2026-12-23 fix-all): a powered 555 with
       // RESET not held LOW drives OUT as a square wave at the slider
       // frequency (1-1000 Hz) — OUT sources current in the HIGH half
@@ -1860,12 +1924,22 @@ export function buildGraph(
         }
         return false;
       };
-      const powered = reaches("VCC", "upstream", (src, pp) =>
-        (board !== undefined && src?.id === board.id && (pp === "5V" || pp === "3.3V")) ||
-        (src !== undefined && BATTERY_TYPES.has(src.type) && pp === "+"))
+      // Supply pin is per-driver (lane08 B1): L298N 12V, TB6612 VM,
+      // A4988 VMOT, ESC battery — hardcoding VCC left correct builds
+      // dead and TB6612 running with VM missing.
+      const supplyPin = c.type === "motor_driver_l298n" ? "12V"
+        : c.type === "motor_driver_tb6612" ? "VM"
+        : c.type === "motor_driver_a4988" ? "VMOT"
+        : c.type === "esc_30a" ? "VCC" : "VCC";
+      const powered = reaches(supplyPin, "upstream", (src, pp) =>
+        (board !== undefined && src?.id === board.id && (pp === "5V" || pp === "3.3V" || pp === "VIN")) ||
+        (src !== undefined && (BATTERY_TYPES.has(src.type) || src.type === "solar_panel") && pp === "+"))
         && reaches("GND", "downstream", (src, pp) =>
           (board !== undefined && src?.id === board.id && pp === "GND") ||
-          (src !== undefined && BATTERY_TYPES.has(src.type) && pp === "-"));
+          (src !== undefined && (BATTERY_TYPES.has(src.type) || src.type === "solar_panel") && pp === "-"))
+        // TB6612 STBY LOW = standby, outputs off. Unwired STBY is a
+        // Checks warning; wired LOW really stops the motors.
+        && !(c.type === "motor_driver_tb6612" && logicLevel(c.id, "STBY") === false);
       // Relay NC contacts rest closed: COM-NC conducts whenever the
       // coil is NOT energised — including an unpowered module, exactly
       // like a real relay. NO closes only when powered + driven HIGH.
@@ -1884,11 +1958,17 @@ export function buildGraph(
       }
       if (!powered) continue;
       const drivePair = (inA: string, inB: string, outA: string, outB: string) => {
-        if (drivenHigh(c.id, inA)) {
-          addDirected(nodeKey(c.id, "VCC"), nodeKey(c.id, outA), "transistor");
+        const hiA = drivenHigh(c.id, inA), hiB = drivenHigh(c.id, inB);
+        if (hiA && hiB) {
+          // H-bridge brake: both outputs HIGH, motor sees 0V across
+          // it and stops — it must not spin (lane08 B2).
+          addDirected(nodeKey(c.id, supplyPin), nodeKey(c.id, outA), "transistor");
+          addDirected(nodeKey(c.id, supplyPin), nodeKey(c.id, outB), "transistor");
+        } else if (hiA) {
+          addDirected(nodeKey(c.id, supplyPin), nodeKey(c.id, outA), "transistor");
           addDirected(nodeKey(c.id, outB), nodeKey(c.id, "GND"), "transistor");
-        } else if (drivenHigh(c.id, inB)) {
-          addDirected(nodeKey(c.id, "VCC"), nodeKey(c.id, outB), "transistor");
+        } else if (hiB) {
+          addDirected(nodeKey(c.id, supplyPin), nodeKey(c.id, outB), "transistor");
           addDirected(nodeKey(c.id, outA), nodeKey(c.id, "GND"), "transistor");
         }
       };
@@ -1900,9 +1980,9 @@ export function buildGraph(
         drivePair("BIN1", "BIN2", "BO1", "BO2");
       } else if (c.type === "motor_driver_a4988") {
         if (drivenHigh(c.id, "STEP")) {
-          addDirected(nodeKey(c.id, "VCC"), nodeKey(c.id, "1A"), "transistor");
+          addDirected(nodeKey(c.id, supplyPin), nodeKey(c.id, "1A"), "transistor");
           addDirected(nodeKey(c.id, "1B"), nodeKey(c.id, "GND"), "transistor");
-          addDirected(nodeKey(c.id, "VCC"), nodeKey(c.id, "2A"), "transistor");
+          addDirected(nodeKey(c.id, supplyPin), nodeKey(c.id, "2A"), "transistor");
           addDirected(nodeKey(c.id, "2B"), nodeKey(c.id, "GND"), "transistor");
         }
       } else if (c.type === "mosfet_module_irf520") {
@@ -2335,6 +2415,61 @@ function signalValue(project: Project, c: Comp, pin: string, pressed: ReadonlySe
   // solver shows the blink phase). Unpowered 555 already returned
   // null above — never a fake reading.
   if (c.type === "timer_ne555" && pin === "OUT") return 1023;
+  // Logic IC outputs are truth-table/byte driven, never the slider
+  // (lane09 B1/B2). Input level from direct net to supply/ground.
+  if (c.type === "ic_74hc08_and" || c.type === "ic_74hc04_not" ||
+      c.type === "shift_register_74hc595" || c.type === "ic_74hc165" ||
+      c.type === "ic_cd4017_counter") {
+    const g2 = buildGraph(project, pressed);
+    const level = (pp: string): boolean | null => {
+      for (const node of reachable(g2, nodeKey(c.id, pp)).keys()) {
+        const [comp, p2] = splitNode(node);
+        if (!p2 || comp === c.id) continue;
+        const src = project.components.find((x) => x.id === comp);
+        if (!src) continue;
+        if (BOARD_TYPES.has(src.type)) {
+          if (p2 === "5V" || p2 === "3.3V") return true;
+          if (p2 === "GND") return false;
+        }
+        if ((BATTERY_TYPES.has(src.type) || src.type === "solar_panel") && p2 === "+") return true;
+        if ((BATTERY_TYPES.has(src.type) || src.type === "solar_panel") && p2 === "-") return false;
+      }
+      return null;
+    };
+    if (level("VCC") !== true || level("GND") !== false) return null;
+    const ym = /^([1-6])Y$/.exec(pin);
+    if (ym && c.type === "ic_74hc08_and") {
+      const a = level(`${ym[1]}A`), b = level(`${ym[1]}B`);
+      if (a === null || b === null) return null;
+      return a && b ? 1023 : 0;
+    }
+    if (ym && c.type === "ic_74hc04_not") {
+      const a = level(`${ym[1]}A`);
+      if (a === null) return null;
+      return a ? 0 : 1023;
+    }
+    const qm = /^Q([0-9])$/.exec(pin);
+    if (qm && c.type === "shift_register_74hc595") {
+      if (level("OE") === true) return null;
+      let byte = Math.max(0, Math.min(255, Math.round(c.props.value ?? 0)));
+      if (level("MR") === false) byte = 0;
+      return ((byte >> Number(qm[1])) & 1) ? 1023 : 0;
+    }
+    if (qm && c.type === "ic_cd4017_counter") {
+      const count = Math.max(0, Math.min(9, Math.round(c.props.value ?? 0)));
+      return count === Number(qm[1]) ? 1023 : 0;
+    }
+    if (pin === "CO" && c.type === "ic_cd4017_counter") {
+      const count = Math.max(0, Math.min(9, Math.round(c.props.value ?? 0)));
+      return count < 5 ? 1023 : 0;
+    }
+    if ((pin === "QH" || pin === "QH_N") && c.type === "ic_74hc165") {
+      const byte = Math.max(0, Math.min(255, Math.round(c.props.value ?? 0)));
+      const bit = (byte >> 7) & 1;
+      return (pin === "QH" ? bit : 1 - bit) ? 1023 : 0;
+    }
+    return null;
+  }
   if (pin === "VRy" || pin === "Y") return clampAdc(c.props.value2, 512);
   const slider = clampAdc(c.props.value, 512);
   // Polarity truth (output-error audit 2026-12-21): the slider is the
@@ -3639,9 +3774,63 @@ export function validateProject(project: Project): Check[] {
       if (t) shorts.push(t);
     }
   }
+  // Pressed/closed shorts (lane10 B3 / lane13 B4): a button/switch
+  // joining 5V-GND or two outputs only shorts when pressed — the
+  // rest-state graph never sees it. Re-run supply pairs with every
+  // switch closed and label it state-dependent.
+  {
+    const pressedIds = new Set(project.components
+      .filter((c) => AB_SWITCH_TYPES.has(c.type) || SPDT_TYPES.has(c.type)).map((c) => c.id));
+    if (pressedIds.size && arduino) {
+      const gP = buildGraph(project, pressedIds);
+      const pathIn = (gg: typeof g, aNode: string, bNode: string): boolean => {
+        const seen = new Set([aNode]); const q = [aNode];
+        while (q.length) {
+          const n = q.shift(); if (!n) break;
+          if (n === bNode) return true;
+          for (const e of gg.get(n) ?? []) {
+            if (e.via === "resistor" || e.via === "capacitor" || e.dir === "rev" || seen.has(e.to)) continue;
+            seen.add(e.to); q.push(e.to);
+          }
+        }
+        return false;
+      };
+      for (const [a, b, label] of [["5V", "GND", "5V to GND"], ["3.3V", "GND", "3.3V to GND"], ["5V", "3.3V", "5V to 3.3V"]] as const) {
+        const aN = nodeKey(arduino.id, a), bN = nodeKey(arduino.id, b);
+        if (!pathIn(g, aN, bN) && pathIn(gP, aN, bN)) {
+          shorts.push(`SHORT CIRCUIT when pressed/closed: pressing/closing the button/switch joins ${label} with no part in between — wire the button to a digital input pin with a pull-up/pull-down instead, never straight across the supply`);
+        }
+      }
+      for (const c of project.components) {
+        if (BATTERY_TYPES.has(c.type) || c.type === "solar_panel") {
+          const aN = nodeKey(c.id, "+"), bN = nodeKey(c.id, "-");
+          if (!pathIn(g, aN, bN) && pathIn(gP, aN, bN)) {
+            shorts.push(`SHORT CIRCUIT when pressed/closed: pressing/closing the button/switch shorts ${compLabel(c)} + straight to − — put the switch in series with a load, never across the battery`);
+          }
+        }
+      }
+    }
+  }
   checks.push(shorts.length
-    ? { ok: false, severity: "error", compId: arduino?.id, text: shorts.join(" · ") }
+    ? { ok: false, severity: "error", compId: arduino?.id, text: [...new Set(shorts)].join(" · ") }
     : { ok: true, severity: "ok", text: "No power-to-GND short circuit" });
+  // VIN/RESET/AREF/IOREF are not signal/load pins (lane13 B8).
+  if (arduino) {
+    for (const w of project.wires) {
+      for (const [end, other] of [[w.from, w.to], [w.to, w.from]] as const) {
+        if (end.comp !== arduino.id) continue;
+        const oc = byId.get(other.comp);
+        if (!oc || oc.type === "breadboard") continue;
+        if (end.pin === "RESET" || end.pin === "AREF" || end.pin === "IOREF") {
+          checks.push({ ok: false, severity: "warn", compId: arduino.id, pin: end.pin,
+            text: `${compLabel(oc)} ${other.pin} is wired to board ${end.pin} — ${end.pin} is not an output or load pin (RESET restarts the board, AREF/IOREF are references). Move that wire to a D pin (through 220Ω for an LED) or to 5V/GND as Mentor named.` });
+        } else if (end.pin === "VIN" && !(BATTERY_TYPES.has(oc.type) || oc.type === "solar_panel" || other.pin === "+")) {
+          checks.push({ ok: false, severity: "warn", compId: arduino.id, pin: "VIN",
+            text: `${compLabel(oc)} ${other.pin} is wired to board VIN — VIN is the board's power INPUT (7–12V in), not a supply output for parts. Power parts from 5V/3.3V or a battery pack; feed VIN only from a 7–12V supply +.` });
+        }
+      }
+    }
+  }
 
   // No board at all (even an empty bench cannot simulate without one).
   // An ESP8266 NodeMCU alone is named honestly: its 3V3/GND holes do
@@ -3725,18 +3914,32 @@ export function validateProject(project: Project): Check[] {
         });
       }
     }
-    // Battery overvoltage straight into a board power/logic pin.
+    // Supply overvoltage into ANY board pin (lane10 B4, lane04 A3):
+    // 9V into D9/A0/RESET and solar Voc into an ADC pin are damage,
+    // not just 9V into 5V. VIN is the one legal high-voltage input
+    // (7-12V). A resistor divider in the path is the correct fix and
+    // is recognised (reachHasNode follows graph; check via-resistor).
     for (const c of project.components) {
       if (!BATTERY_TYPES.has(c.type) && c.type !== "solar_panel") continue;
-      const volts = supplyVolts(c);
-      if (volts <= 5.5) continue;
-      for (const pin of ["5V", "3.3V"]) {
-        if (reachHasNode(nodeKey(c.id, "+"), (src, p2) => src?.id === arduino.id && p2 === pin)) {
-          checks.push({
-            ok: false, severity: "error", compId: c.id, pin: "+",
-            text: `OVERVOLTAGE: ${compLabel(c)} (${volts}V) is wired into the board ${pin} pin — that can damage the board. Power the board through VIN/USB, or use a regulator; never feed ${volts}V into ${pin}`,
-          });
-        }
+      const nominal = supplyVolts(c);
+      const volts = c.type === "solar_panel" ? Math.round(nominal * 1.2 * 10) / 10 : nominal;
+      const logic = BOARD_LAYOUTS[arduino.type]?.logicVolts ?? 5;
+      const signalMax = logic === 3.3 ? 3.6 : 5.5;
+      const reached = reachable(g, nodeKey(c.id, "+"));
+      const seenPins = new Set<string>();
+      for (const [node, viaResistor] of reached) {
+        if (viaResistor) continue;
+        const [cid, pin] = splitNode(node);
+        if (cid !== arduino.id || !pin || pin === "GND" || seenPins.has(pin)) continue;
+        const max = pin === "VIN" ? 12 : pin === "3.3V" ? 3.6 : pin === "5V" ? 5.5 : signalMax;
+        if (volts <= max) continue;
+        seenPins.add(pin);
+        checks.push({
+          ok: false, severity: "error", compId: c.id, pin: "+",
+          text: pin === "VIN"
+            ? `OVERVOLTAGE: ${compLabel(c)} (${volts}V) exceeds the board VIN range (7–12V) — use a supply inside 7–12V or a regulator.`
+            : `OVERVOLTAGE: ${compLabel(c)} (${volts}V${c.type === "solar_panel" ? " open-circuit" : ""}) is wired straight into board ${pin} (max ${max}V) — that can damage the board. ${pin.startsWith("A") || pin.startsWith("D") || pin.startsWith("GPIO") ? "Measure it through a resistor divider (e.g. 10kΩ/10kΩ halves the voltage) or a sensor module; never wire a supply + straight to a signal/analog pin." : "Power the board through VIN (7–12V) or USB, or use a regulator."}`,
+        });
       }
     }
   }
@@ -3953,11 +4156,29 @@ export function validateProject(project: Project): Check[] {
       const allHighPins: Record<string, number> = {};
       for (let i = 0; i < 42; i++) allHighPins[`D${i}`] = 255; // incl. Pi GPIO logical D15+
       for (let i = 0; i < 28; i++) allHighPins[`GPIO${i}`] = 255; // Pi GPIO is a digital pin too
-      const gClosed = buildGraph(project, new Set(
-        project.components.filter((x) => AB_SWITCH_TYPES.has(x.type) || SPDT_TYPES.has(x.type)).map((x) => x.id),
-      ), allHighPins);
-      const plusReach = reachable(gClosed, nodeKey(c.id, "+"), "upstream");
-      const minusReach = reachable(gClosed, nodeKey(c.id, "-"), "downstream");
+      // Judge under several drive patterns: all-HIGH is H-bridge
+      // BRAKE (both outs HIGH, motor- never reaches GND), so also
+      // try alternating patterns where one input of each pair is LOW.
+      const closedIds = new Set(
+        project.components.filter((x) => AB_SWITCH_TYPES.has(x.type) || SPDT_TYPES.has(x.type)).map((x) => x.id));
+      const patterns: Array<Record<string, number>> = [allHighPins];
+      // One-driver-input-HIGH patterns (forward/reverse each pair).
+      const inputPins = new Set<string>();
+      for (const w of project.wires) {
+        for (const [e, o] of [[w.from, w.to], [w.to, w.from]] as const) {
+          if (e.comp === arduino.id && /^(IN\d|AIN\d|BIN\d|SIG|STEP)$/.test(o.pin)) {
+            inputPins.add(logicalBoardPin(arduino.type, e.pin));
+          }
+        }
+      }
+      for (const pin of inputPins) patterns.push({ [pin]: 255 });
+      const plusReach = new Map<string, boolean>();
+      const minusReach = new Map<string, boolean>();
+      for (const pat of patterns) {
+        const gg = buildGraph(project, closedIds, pat);
+        for (const [n, v] of reachable(gg, nodeKey(c.id, "+"), "upstream")) plusReach.set(n, v);
+        for (const [n, v] of reachable(gg, nodeKey(c.id, "-"), "downstream")) minusReach.set(n, v);
+      }
       const plusOk = [...plusReach.keys()].some((n) => {
         const [comp, p] = splitNode(n);
         const src = byId.get(comp);
@@ -4248,7 +4469,18 @@ export function validateProject(project: Project): Check[] {
           const ends = [w.from, w.to];
           const boardEnd = ends.find((e) => e.comp === arduino.id);
           const otherEnd = ends.find((e) => e.comp !== arduino.id);
-          if (!boardEnd || !otherEnd) continue;
+          if (!boardEnd) continue;
+          if (!otherEnd) {
+            // Own 5V/VIN straight into own GPIO (lane10 B5).
+            const a = logicalBoardPin(arduino.type, w.from.pin);
+            const b = logicalBoardPin(arduino.type, w.to.pin);
+            const sig = [w.from.pin, w.to.pin].find((pp) => isBoardSignalPin(arduino.type, pp));
+            if (sig && (a === "5V" || a === "VIN" || b === "5V" || b === "VIN")) {
+              checks.push({ ok: false, severity: "error", compId: arduino.id, pin: sig,
+                text: `5V into ${sig}: ${compLabel(arduino)} is 3.3V logic and NOT 5V tolerant — its own 5V/VIN pin wired to ${sig} can damage the pin. Remove that wire; use 3.3V for logic highs.` });
+            }
+            continue;
+          }
           if (!isBoardSignalPin(arduino.type, boardEnd.pin)) continue;
           const other = byId.get(otherEnd.comp);
           const fiveVoltSource =
@@ -4270,45 +4502,115 @@ export function validateProject(project: Project): Check[] {
     }
   }
   // Output-to-output conflict: two driven outputs tied together
-  // (board output pin to board output pin, board output to a sensor
-  // output, or two sensor outputs on one net) can fight and damage
-  // pins. A resistor in between makes it safe, so only direct
-  // (non-resistor) paths count.
+  // can fight and damage pins. A resistor >=220Ω in between makes
+  // it safe; direct paths and pressed/closed paths count
+  // (lane13 B1-B5: pinMode/array/Pi/ESP32 outputs, per-part output
+  // table, same-part pairs, pressed contention were all silent).
   {
     const driven: Array<{ comp: Comp; pin: string; label: string }> = [];
     if (arduino) {
-      for (const pin of writePins(project.code)) {
-        driven.push({ comp: arduino, pin, label: `${compLabel(arduino)} ${pin} (code drives it)` });
+      const layout = BOARD_LAYOUTS[arduino.type];
+      const nativeFor = (logical: string): string => {
+        // Sketch pin numbers are native on GPIO/GP boards:
+        // digitalWrite(13) on ESP32 = GPIO13, whose graph node is
+        // its logical D-index. Translate so they meet.
+        const m = /^D(\d+)$/.exec(logical);
+        if (m && layout) {
+          for (const cand of [`GPIO${m[1]}`, `GP${m[1]}`]) {
+            if (layout.digital.includes(cand) || layout.analog.includes(cand))
+              return logicalBoardPin(arduino.type, cand);
+          }
+        }
+        return logical;
+      };
+      if (PI_TYPES.has(arduino.type)) {
+        const noComments = project.code.split("\n").map((l) => l.replace(/(^|\s)#.*$/, "")).join("\n");
+        for (const m of noComments.matchAll(/\b(?:LED|PWMLED|RGBLED|Buzzer|AngularServo|Servo|DigitalOutputDevice)\s*\(\s*(\d{1,2})\b/g)) {
+          driven.push({ comp: arduino, pin: nativeFor(`D${m[1]}`), label: `${compLabel(arduino)} GPIO${m[1]} (Python drives it)` });
+        }
+        for (const m of noComments.matchAll(/\btrigger\s*=\s*(\d{1,2})\b/g)) {
+          driven.push({ comp: arduino, pin: nativeFor(`D${m[1]}`), label: `${compLabel(arduino)} GPIO${m[1]} (Python drives it)` });
+        }
+      } else {
+        for (const pin of writePins(project.code)) {
+          driven.push({ comp: arduino, pin: nativeFor(pin), label: `${compLabel(arduino)} ${pin} (code drives it)` });
+        }
       }
     }
-    const OUTPUT_PINS = ["OUT", "AO", "DO", "TX", "TXD", "ECHO", "OUTPUT", "BUSY", "INT", "IRQ", "MISO", "CLK", "DT"];
+    // Per-part output direction: pin NAME alone cannot decide
+    // (CLK is an encoder output but a 595/4017/TM1637 input;
+    // DATA is a DHT output but a 595 input). SDA/SCL open-drain
+    // bus pins are excluded — sharing the bus is legal.
+    const GENERIC_OUTPUTS = new Set(["OUT", "AO", "DO", "TX", "TXD", "ECHO", "OUTPUT",
+      "BUSY", "INT", "IRQ", "MISO", "DT", "DOUT", "SO", "AOUT", "VOUT"]);
+    const TYPE_OUTPUTS: Partial<Record<CompType, string[]>> = {
+      temp_humidity: ["DATA"], dht11: ["DATA"], ds18b20: ["DATA"],
+      rotary_encoder: ["CLK", "DT", "SW"],
+      joystick: ["VRx", "VRy"],
+      potentiometer: ["WIPER"], slide_potentiometer: ["WIPER"], trimmer_potentiometer: ["WIPER"],
+      relay: ["NO", "NC"], relay_2channel: ["NO1", "NC1", "NO2", "NC2"],
+      opamp_lm358: ["OUT1", "OUT2"],
+      ic_74hc08_and: ["1Y", "2Y", "3Y", "4Y"],
+      ic_74hc04_not: ["1Y", "2Y", "3Y", "4Y", "5Y", "6Y"],
+      shift_register_74hc595: ["Q0", "Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "QH"],
+      ic_74hc165: ["QH", "QH_N"],
+      ic_cd4017_counter: ["Q0", "Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "CO"],
+      motor_driver: ["OUT1", "OUT2", "OUT3", "OUT4"],
+      motor_driver_l298n: ["OUT1", "OUT2", "OUT3", "OUT4"],
+      motor_driver_tb6612: ["AO1", "AO2", "BO1", "BO2"],
+      pca9685_servo_driver: Array.from({ length: 16 }, (_, i) => `CH${i}`),
+      timer_ne555: ["OUT"],
+    };
     for (const c of project.components) {
       if (BOARD_TYPES.has(c.type) || c.type === "breadboard") continue;
-      const kind = COMP_META[c.type]?.kind;
-      if (kind !== "sensor" && kind !== "module" && kind !== "input") continue;
-      for (const pin of pinDefs(c.type)) {
-        if (OUTPUT_PINS.includes(pin) && isWired(c, pin)) {
+      const outs = new Set([...(TYPE_OUTPUTS[c.type] ?? []),
+        ...pinDefs(c.type).filter((pin) => GENERIC_OUTPUTS.has(pin))]);
+      // 595 DATA/CLOCK/LATCH and 4017 CLK are inputs, never outputs.
+      if (c.type === "shift_register_74hc595" || c.type === "ic_cd4017_counter") {
+        outs.delete("DATA"); outs.delete("CLK"); outs.delete("CLOCK");
+      }
+      for (const pin of outs) {
+        if (pinDefs(c.type).includes(pin) && isWired(c, pin)) {
           driven.push({ comp: c, pin, label: `${compLabel(c)} ${pin} (output)` });
         }
       }
     }
+    const pressedGraph = buildGraph(project, new Set(
+      project.components.filter((c) => AB_SWITCH_TYPES.has(c.type) || SPDT_TYPES.has(c.type)).map((c) => c.id)));
     const reported = new Set<string>();
     for (let i = 0; i < driven.length; i++) {
       for (let j = i + 1; j < driven.length; j++) {
         const a = driven[i]; const b = driven[j];
         if (!a || !b) continue;
-        if (a.comp.id === b.comp.id && !BOARD_TYPES.has(a.comp.type)) continue;
+        if (a.comp.id === b.comp.id && a.pin === b.pin) continue;
         const key = [nodeKey(a.comp.id, a.pin), nodeKey(b.comp.id, b.pin)].sort().join("|");
         if (reported.has(key)) continue;
-        const reach = reachable(g, nodeKey(a.comp.id, a.pin));
-        const via = reach.get(nodeKey(b.comp.id, b.pin));
-        if (via === false) {
+        const viaRest = reachable(g, nodeKey(a.comp.id, a.pin)).get(nodeKey(b.comp.id, b.pin));
+        const viaPressed = viaRest === false ? false
+          : reachable(pressedGraph, nodeKey(a.comp.id, a.pin)).get(nodeKey(b.comp.id, b.pin));
+        if (viaRest === false || viaPressed === false) {
           reported.add(key);
           checks.push({
             ok: false, severity: "error", compId: a.comp.id, pin: a.pin,
-            text: `OUTPUT CONFLICT: ${a.label} is wired straight to ${b.label} — two outputs driving one wire can damage pins. Move one to a free pin, or put a resistor between them.`,
+            text: `OUTPUT CONFLICT${viaRest === false ? "" : " when pressed/closed"}: ${a.label} is wired straight to ${b.label} — two outputs driving one wire can damage pins. Move one to a free pin, or put at least 220Ω between them. One pin, one job.`,
           });
         }
+      }
+    }
+    // Low-value resistor between two outputs is still a fight.
+    for (const c of project.components) {
+      if (c.type !== "resistor") continue;
+      const ohms = c.props.resistance ?? 220;
+      if (ohms >= 220) continue;
+      const netA = reachable(g, nodeKey(c.id, "A"));
+      const netB = reachable(g, nodeKey(c.id, "B"));
+      const outA = driven.find((d) => netA.get(nodeKey(d.comp.id, d.pin)) === false);
+      const outB = driven.find((d) => d !== outA && netB.get(nodeKey(d.comp.id, d.pin)) === false);
+      if (outA && outB) {
+        checks.push({
+          ok: false, severity: "error", compId: c.id, pin: "A",
+          text: `OUTPUT CONFLICT through a ${ohms}Ω resistor: ${outA.label} and ${outB.label} fight through only ${ohms}Ω — use at least 220Ω between two outputs, or move one to a free pin.`,
+        });
       }
     }
   }
@@ -4530,9 +4832,68 @@ export function validateProject(project: Project): Check[] {
           (otherRail.has(nodeKey(arduino.id, "GND")) || otherRail.has(nodeKey(arduino.id, "5V")));
         if (acrossSupply || outputToRail) {
           checks.push({
-            ok: false, severity: "advice", compId: c.id, pin: "A",
-            text: `Real-life note: ${ohms}Ω resistor sits ${acrossSupply ? "straight across 5V–GND" : `between output ${outputPin} and a rail`} — that draws ~${Math.round(5000 / Math.max(1, ohms))}mA, far beyond a pin/rail budget on real hardware. Use 220Ω or more for LEDs and 10kΩ for pull-ups.`,
+            ok: false, severity: ohms < 10 ? "error" : "warn", compId: c.id, pin: "A",
+            text: `${ohms < 10 ? "NEAR-SHORT: " : ""}${ohms}Ω resistor sits ${acrossSupply ? "straight across 5V–GND" : `between output ${outputPin} and a rail`} — that draws ~${Math.round(5000 / Math.max(1, ohms))}mA, far beyond a pin/rail budget on real hardware. Use 220Ω or more for LEDs and 10kΩ for pull-ups.`,
           });
+        }
+      }
+      // LED bypassed by a wire across its own legs (lane11: was
+      // misdiagnosed as reversed).
+      for (const c of project.components) {
+        if (c.type !== "led") continue;
+        if (directNet(nodeKey(c.id, "anode")).has(nodeKey(c.id, "cathode"))) {
+          checks.push({ ok: false, severity: "warn", compId: c.id, pin: "anode",
+            text: `${compLabel(c)} is bypassed: a wire joins its anode straight to its cathode, so current skips the LED and it stays dark. Remove that bypass wire — anode → 220Ω → pin, cathode → GND.` });
+        }
+      }
+      // Potentiometer wiper tied to a rail while ends span rails.
+      for (const c of project.components) {
+        if (!["potentiometer", "slide_potentiometer", "trimmer_potentiometer"].includes(c.type)) continue;
+        const wiper = directNet(nodeKey(c.id, "WIPER"));
+        const wiperRail = wiper.has(nodeKey(arduino.id, "5V")) ? "5V"
+          : wiper.has(nodeKey(arduino.id, "GND")) ? "GND" : null;
+        if (wiperRail && isWired(c, "A") && isWired(c, "B")) {
+          checks.push({ ok: false, severity: "warn", compId: c.id, pin: "WIPER",
+            text: `${compLabel(c)} WIPER is wired straight to ${wiperRail} — turning the knob then shorts part of the track across the supply and the reading never changes. WIPER goes to an analog pin (A0), ends to 5V and GND.` });
+        }
+      }
+      // I2C bus shorted to a rail or SDA-SCL joined.
+      for (const c of project.components) {
+        const pinsHere = pinDefs(c.type);
+        if (!pinsHere.includes("SDA") || !pinsHere.includes("SCL")) continue;
+        if (!isWired(c, "SDA") && !isWired(c, "SCL")) continue;
+        const sda = directNet(nodeKey(c.id, "SDA"));
+        const scl = directNet(nodeKey(c.id, "SCL"));
+        if (sda.has(nodeKey(c.id, "SCL"))) {
+          checks.push({ ok: false, severity: "error", compId: c.id, pin: "SDA",
+            text: `${compLabel(c)} SDA and SCL are wired together — the I2C bus is shorted and nothing can talk. SDA → board SDA (A4/GPIO21), SCL → board SCL (A5/GPIO22), never joined.` });
+        }
+        for (const [pin, net] of [["SDA", sda], ["SCL", scl]] as const) {
+          if (net.has(nodeKey(arduino.id, "5V")) || net.has(nodeKey(arduino.id, "GND"))) {
+            checks.push({ ok: false, severity: "error", compId: c.id, pin,
+              text: `${compLabel(c)} ${pin} is wired to a power rail — I2C lines go to the board ${pin} pin only, with pull-ups to 3.3V/5V through resistors, never straight to a rail.` });
+          }
+        }
+      }
+      // Servo SIG tied to a rail; PCA9685 OE/V+ truth.
+      for (const c of project.components) {
+        if (SERVO_TYPES.has(c.type) && isWired(c, "SIG")) {
+          const net = directNet(nodeKey(c.id, "SIG"));
+          if (net.has(nodeKey(arduino.id, "5V")) || net.has(nodeKey(arduino.id, "GND"))) {
+            checks.push({ ok: false, severity: "warn", compId: c.id, pin: "SIG",
+              text: `${compLabel(c)} SIG is wired to a power rail — a servo needs a PWM pulse from a digital pin (servo.attach + write), a steady rail will not move it and can stall/heat it. Move SIG to a D pin.` });
+          }
+        }
+        if (c.type === "pca9685_servo_driver") {
+          if (isWired(c, "OE") && directNet(nodeKey(c.id, "OE")).has(nodeKey(arduino.id, "5V"))) {
+            checks.push({ ok: false, severity: "warn", compId: c.id, pin: "OE",
+              text: `${compLabel(c)} OE is wired to 5V — OE is active-LOW, HIGH disables all 16 outputs. Wire OE to GND (or leave it for the board pull-down) to enable servos.` });
+          }
+          const anyChannel = pinDefs(c.type).some((pp) => /^CH\d+$/.test(pp) && isWired(c, pp));
+          if (anyChannel && !isWired(c, "V+")) {
+            checks.push({ ok: false, severity: "warn", compId: c.id, pin: "V+",
+              text: `${compLabel(c)} V+ (servo power rail) is not wired — channels can signal but servos get no power. Feed V+ from a separate 5V battery pack, grounds common.` });
+          }
         }
       }
       // LEDs sharing one series resistor / resistor far too small.
@@ -4568,8 +4929,8 @@ export function validateProject(project: Project): Check[] {
                 const ohms = c.props.resistance ?? 220;
                 if (ohms < 100) {
                   checks.push({
-                    ok: false, severity: "advice", compId: led.id, pin: "anode",
-                    text: `Real-life note: ${compLabel(led)} series resistor is only ${ohms}Ω — LED current will be far above 20mA on real hardware and can burn the LED/pin. Use 220Ω.`,
+                    ok: false, severity: "warn", compId: led.id, pin: "anode",
+                    text: `${compLabel(led)} series resistor is only ${ohms}Ω — LED current will be far above 20mA on real hardware and can burn the LED/pin. Use 220Ω.`,
                   });
                 }
               }
@@ -4928,6 +5289,75 @@ export function validateProject(project: Project): Check[] {
       if (c.type === "bme280_env" && reachBoard(c.id, "VCC", "5V")) {
         checks.push({ ok: false, severity: "warn", compId: c.id, pin: "VCC",
           text: `${label} VCC is fed 5V but the BME280 chip is 3.3V only (1.71–3.6V) — 5V can damage it. Feed VCC from the board 3.3V pin; SDA/SCL stay on the I2C pins.` });
+      }
+      // 3.3V-only chips fed 5V (lane03 B8, lane06): BMP280/MPU6050
+      // bare-chip breakouts, RC522, nRF24L01, ESP-01, APDS9960.
+      const THREE_V3_ONLY: Partial<Record<CompType, string>> = {
+        bmp280: "BMP280 chip is 3.3V only (1.71–3.6V) unless your breakout has a regulator",
+        mpu6050: "MPU6050 chip is 3.3V logic (2.375–3.46V) unless your breakout has a regulator",
+        rfid_rc522: "RC522 is 3.3V only — 5V on its supply pin destroys it",
+        nrf24l01_radio: "nRF24L01 VCC is 3.3V only (1.9–3.6V) — 5V destroys it",
+        wifi_esp01: "ESP-01 is 3.3V only — 5V destroys it",
+        apds9960_gesture: "APDS9960 is 3.3V only unregulated",
+      };
+      const v3note = THREE_V3_ONLY[c.type];
+      if (v3note) {
+        const supplyPin = pins.includes("VCC") ? "VCC" : pins.includes("3V3") ? "3V3" : "VDD";
+        if (reachBoard(c.id, supplyPin, "5V")) {
+          checks.push({ ok: false, severity: "warn", compId: c.id, pin: supplyPin,
+            text: `${label} ${supplyPin} is fed 5V but ${v3note}. Feed ${supplyPin} from the board 3.3V pin and keep its signal pins at 3.3V logic.` });
+        }
+      }
+      // HC-05/HC-06 RX is 3.3V logic: board TX (5V) needs a divider
+      // (lane06/lane09). Direct wire = warn with exact divider.
+      if (c.type === "hc05_bluetooth" || c.type === "bluetooth_module") {
+        const rxPin = pins.includes("RXD") ? "RXD" : "RX";
+        const rxReach = reachable(g, nodeKey(c.id, rxPin));
+        let directTx = false;
+        for (const [node, viaR] of rxReach) {
+          if (viaR) continue;
+          const [cid, pp] = splitNode(node);
+          if (cid === arduino.id && pp && /^D\d+$/.test(pp)) directTx = true;
+        }
+        if (directTx && (BOARD_LAYOUTS[arduino.type]?.logicVolts ?? 5) === 5) {
+          checks.push({ ok: false, severity: "warn", compId: c.id, pin: rxPin,
+            text: `${label} ${rxPin} is wired straight to a 5V board TX pin — HC-05/HC-06 RX logic is 3.3V. Put a 1kΩ/2kΩ divider between board TX and ${rxPin} (TX → 1kΩ → ${rxPin}, ${rxPin} → 2kΩ → GND). Module TX back to board RX is fine direct.` });
+        }
+      }
+      if (c.type === "water_flow_yfs201" && isWired(c, "OUT")) {
+        const outReach = reachable(g, nodeKey(c.id, "OUT"));
+        const pulled = outReach.get(nodeKey(arduino.id, "3.3V")) === true ||
+          outReach.get(nodeKey(arduino.id, "5V")) === true;
+        if (!pulled) {
+          checks.push({ ok: false, severity: "warn", compId: c.id, pin: "OUT",
+            text: `${label} OUT is open-collector — it can only pull down. Add a 10kΩ pull-up resistor from OUT to ${BOARD_LAYOUTS[arduino.type]?.logicVolts === 3.3 ? "3.3V (never 5V into Pi/ESP32 GPIO)" : "5V"} or pulses will not read cleanly.` });
+        }
+      }
+      // 5V-powered output into a 3.3V-logic board GPIO (lane03 B4,
+      // lane09 B7): HC-SR04 ECHO, MCP3008 DOUT at 5V VDD, HC-06 TX,
+      // 74HC Y at 5V. Divider in path (via resistor) is the fix.
+      if ((BOARD_LAYOUTS[arduino.type]?.logicVolts ?? 5) === 3.3) {
+        const REGULATED_3V3 = new Set<CompType>(["oled_ssd1306", "imu", "touch_sensor",
+          "tsl2561_lux", "sht31_temp_humidity", "tcs34725_color", "sgp30_air", "veml7700_lux",
+          "max30102_spo2", "mlx90614_ir_thermometer", "co2_sensor", "bme280_env", "bmp280",
+          "mpu6050", "rfid_rc522", "nrf24l01_radio", "wifi_esp01", "bluetooth_hm10", "camera_module", "pir_sensor", "water_flow_yfs201"]); // HC-SR501 OUT 3.3V; YF-S201 open-collector
+        if (!REGULATED_3V3.has(c.type)) {
+          const supplyPin = pins.includes("VCC") ? "VCC" : pins.includes("VDD") ? "VDD" : pins.includes("VIN") ? "VIN" : null;
+          const fed5V = supplyPin !== null && reachable(g, nodeKey(c.id, supplyPin)).get(nodeKey(arduino.id, "5V")) === false;
+          if (fed5V) {
+            for (const outPin of pins.filter((pp) => ["ECHO", "OUT", "TX", "TXD", "DOUT", "DO", "AO", "MISO", "1Y", "2Y", "3Y", "4Y", "5Y", "6Y", "Q0", "Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7"].includes(pp))) {
+              const reach = reachable(g, nodeKey(c.id, outPin));
+              for (const [node, viaR] of reach) {
+                if (viaR) continue;
+                const [cid, pp] = splitNode(node);
+                if (cid === arduino.id && pp && /^D\d+$/.test(pp)) {
+                  checks.push({ ok: false, severity: "error", compId: c.id, pin: outPin,
+                    text: `5V INTO 3.3V GPIO: ${label} ${outPin} is a 5V output (part fed 5V) wired straight to ${compLabel(arduino)} ${nativeBoardPin(arduino.type, pp)} — 3.3V GPIO is not 5V tolerant and can be damaged. Use a 1kΩ/2kΩ divider (output → 1kΩ → GPIO, GPIO → 2kΩ → GND), a level shifter, or power the part from 3.3V if it allows.` });
+                }
+              }
+            }
+          }
+        }
       }
       if (["pir_sensor", "ultrasonic_hcsr04", "ultrasonic_us100", "servo", "servo_mg996r", "relay"].includes(c.type) && pins.includes("VCC")) {
         if (reachBoard(c.id, "VCC", "3.3V") && !reachBoard(c.id, "VCC", "5V")) {
@@ -5495,6 +5925,36 @@ export function writePins(code: string): Set<string> {
   for (const m of clean.matchAll(/\.attach\s*\(\s*([A-Za-z_]\w*|A[0-7]|D\d{1,2}|GPIO\d{1,2}|\d+)\s*\)/g)) {
     const pin = resolvePinArg(m[1] ?? "", consts, false);
     if (pin) pins.add(pin);
+  }
+  // pinMode(pin, OUTPUT) drives the pin LOW from setup even with no
+  // write yet (lane13 B1: D9-D10 wired + pinMode only was CLEAN).
+  for (const m of clean.matchAll(/\bpinMode\s*\(\s*([A-Za-z_]\w*|A[0-7]|D\d{1,2}|GPIO\d{1,2}|\d+)\s*,\s*OUTPUT\s*\)/g)) {
+    const pin = resolvePinArg(m[1] ?? "", consts, false);
+    if (pin) pins.add(pin);
+  }
+  // Array-index writes: int pins[]={9,10}; digitalWrite(pins[i],…)
+  // drives every element.
+  const arrays = new Map<string, number[]>();
+  for (const m of clean.matchAll(/(?:const\s+)?(?:int|byte|uint8_t)\s+(\w+)\s*\[\s*\]\s*=\s*\{([^}]*)\}/g)) {
+    if (m[1] && m[2]) arrays.set(m[1], m[2].split(",").map((x) => Number(x.trim())).filter(Number.isFinite));
+  }
+  for (const m of clean.matchAll(/\b(?:digitalWrite|analogWrite|pinMode|tone)\s*\(\s*(\w+)\s*\[[^\]]*\]/g)) {
+    for (const n of arrays.get(m[1] ?? "") ?? []) {
+      const pin = resolvePinArg(String(n), consts, false);
+      if (pin) pins.add(pin);
+    }
+  }
+  // Simple for-loop output ranges: for (i=11;i<=13;i++) pinMode(i,OUTPUT)
+  for (const m of clean.matchAll(/\bfor\s*\(\s*(?:int\s+)?(\w+)\s*=\s*(\d+)\s*;\s*\1\s*(<=|<)\s*(\d+)\s*;[^)]*\)\s*(\{[^}]*\}|[^;]*;)/g)) {
+    const body = m[5] ?? "";
+    const varName = m[1] ?? "";
+    if (!new RegExp(`\\b(?:pinMode|digitalWrite|analogWrite)\\s*\\(\\s*${varName}\\b`).test(body)) continue;
+    const lo = Number(m[2]), hi = m[3] === "<=" ? Number(m[4]) : Number(m[4]) - 1;
+    if (hi - lo > 40) continue;
+    for (let n = lo; n <= hi; n++) {
+      const pin = resolvePinArg(String(n), consts, false);
+      if (pin) pins.add(pin);
+    }
   }
   return pins;
 }

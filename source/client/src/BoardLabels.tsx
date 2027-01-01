@@ -128,27 +128,29 @@ export function measureLabelText(text: string, fontPx: number, weight: number): 
   return w;
 }
 
-/** Label size IS bench units (boss 2026-12-21: "label bench-units
- *  no clamp"). Font = world size × px-per-unit with NO clamp: a
- *  letter is a fixed-size object on the bench, exactly like the
- *  part it names — zoom 4× and the letter grows 4×, zoom out and
- *  it shrinks with the circuit. Any px floor/ceiling made letters
- *  stay while parts moved, and forced different slide/step
- *  offsets at every zoom. Projector mode scales the world size
- *  itself (×1.18), still unclamped. (Crowded/edge pills may shrink
- *  proportionally to clear a neighbour or the bench edge — the
- *  centre stays glued to its pin/part, only the letter scales.) */
-export function labelFontPx(zoomK: number, projector: boolean, pxPerUnit = 55) {
+/** Label size IS bench units above a readability floor (boss
+ *  2026-12-21 bench-units law; lane17 P2 floor 2027-01-01: pin
+ *  text measured 3–6px on a phone at fit — unreadable for Std 3–5
+ *  at the exact moment Mentor names the pin). Font = world size ×
+ *  px-per-unit, zoom grows letters with the circuit, but never
+ *  below pin/power 6.5px, name 7.5px, board title 8.5px on screen.
+ *  Projector mode scales both world size and floor (×1.18).
+ *  Dense benches (>7 parts) keep pure bench-unit size: measured
+ *  Drag-Zoom-25, a floor there trades readable pins for label
+ *  overlaps (24 → 56), while sparse Std 3–5 benches have the room.
+ *  Crowded pills may still shrink to clear a neighbour. */
+export function labelFontPx(zoomK: number, projector: boolean, pxPerUnit = 55, floor = true) {
   const scale = projector ? 1.18 : 1;
   void zoomK;
+  const f = floor ? 1 : 0;
   return {
-    boardTitle: 0.34 * pxPerUnit * scale,
-    name: 0.27 * pxPerUnit * scale,
+    boardTitle: Math.max(8.5 * scale * f, 0.34 * pxPerUnit * scale),
+    name: Math.max(7.5 * scale * f, 0.27 * pxPerUnit * scale),
     // Pin pills smaller (2026-12-21 Lessons 57/60/63): at fit zoom
     // the old 0.25-unit vertical pills were towers as tall as the
     // part itself and covered neighbouring faces/wires.
-    pin: 0.215 * pxPerUnit * scale,
-    power: 0.215 * pxPerUnit * scale,
+    pin: Math.max(6.5 * scale * f, 0.215 * pxPerUnit * scale),
+    power: Math.max(6.5 * scale * f, 0.215 * pxPerUnit * scale),
   };
 }
 
@@ -223,7 +225,8 @@ export interface PlacedLabels {
 export function placeBoardLabels(props: BoardLabelsProps): PlacedLabels {
   const { project, plan, view, vbH, benchPx } = props;
   const k = view.k;
-  const fonts = labelFontPx(k, props.projector, benchMeetFit(benchPx, vbH).scale * k);
+  const fonts = labelFontPx(k, props.projector, benchMeetFit(benchPx, vbH).scale * k,
+    project.components.length <= 7);
   const toScreen = (wx: number, wz: number): [number, number] =>
     benchWorldToScreen(view, vbH, benchPx, wx, wz);
   const pxPerUnit = benchMeetFit(benchPx, vbH).scale * k;
@@ -456,6 +459,8 @@ export function placeBoardLabels(props: BoardLabelsProps): PlacedLabels {
       return { job, x, y, w, h, f };
     };
     let bestRow: { cands: Cand[]; score: number } | null = null;
+    // Shrink to clear neighbours, but never below ~7px effective
+    // (lane17 floor): a 3px pin name is a missing pin name.
     for (const scale of [1, 0.85, 0.7, 0.55, 0.42, 0.34]) {
       for (let step = 0; step <= 28; step++) {
         const cands = sorted
@@ -606,9 +611,10 @@ export function placeBoardLabels(props: BoardLabelsProps): PlacedLabels {
     // Never drop a name: if every near-home slot was rejected, the
     // planned spot at the smallest scale still names its part.
     if (!best) {
+      const s = 0.34;
       best = {
-        x: item.x, y: item.y, w: baseW * 0.34, h: baseH * 0.34,
-        font: baseFont * 0.34, score: Infinity,
+        x: item.x, y: item.y, w: baseW * s, h: baseH * s,
+        font: baseFont * s, score: Infinity,
       };
     }
     const chosen = best as { x: number; y: number; w: number; h: number; font: number } | null;

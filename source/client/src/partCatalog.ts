@@ -423,17 +423,16 @@ export function variantOf(type: CompType): VariantDef | null {
 }
 
 /**
- * Category-tile defaults. These are deliberately separate from the
- * Common presets below: for example the Passives resistor starts at
- * 1kΩ, while the Common resistor preset is the LED-safe 220Ω.
+ * Category-tile defaults = the variant Mentor most often demands
+ * (lane14: 1kΩ resistor default was wrong for most projects).
  */
 export const DEFAULT_VARIANTS: Partial<Record<CompType, string>> = {
   arduino_uno: "Arduino Uno R3",
   esp32: "ESP32 DevKit V1 30-pin",
   breadboard: "full-size 830pt",
   led: "red",
-  resistor: "1kΩ",
-  capacitor: "1µF",
+  resistor: "220Ω",
+  capacitor: "1000µF",
   capacitor_ceramic_104: "100nF (104)",
   capacitor_electrolytic_100uf: "100µF 25V",
   potentiometer: "10kΩ",
@@ -467,6 +466,8 @@ export const DEFAULT_VARIANTS: Partial<Record<CompType, string>> = {
   dip_switch: "8-way",
   led_ring_16: "24 pixels",
   led_strip_sk6812: "30 pixels · 60/m",
+  solar_panel: "6V 2W",
+  raspberry_pi_5: "8GB RAM",
   buck_lm2596: "5V fixed",
   boost_mt3608: "5V",
 };
@@ -632,7 +633,15 @@ export function formatResistance(ohms: number): string {
 
 export function parseResistanceOhms(value: string | undefined): number | null {
   if (!value) return null;
-  const match = /(\d+(?:\.\d+)?)\s*([km]?)\s*(?:Ω|ohm)?/i.exec(value.trim());
+  const v = value.trim().toLowerCase();
+  if (v.startsWith("-") || /\de[+-]?\d/.test(v)) return null; // -220 / 1e3 are not resistances
+  // EIA shorthand: 4k7 = 4.7kΩ, 2m2 = 2.2MΩ, 0r47 = 0.47Ω.
+  const eia = /^(\d+)([kmr])(\d+)\s*(?:Ω|ohm)?$/.exec(v);
+  if (eia) {
+    const mult = eia[2] === "m" ? 1_000_000 : eia[2] === "k" ? 1000 : 1;
+    return (Number(eia[1]) + Number(eia[3]) / 10 ** (eia[3]?.length ?? 1)) * mult;
+  }
+  const match = /^(\d+(?:\.\d+)?)\s*([km]?)\s*(?:Ω|ohm)?$/.exec(v);
   if (!match) return null;
   const base = Number(match[1]);
   if (!Number.isFinite(base) || base <= 0) return null;
@@ -665,7 +674,15 @@ export function parseCustomVariant(
 
   if (type === "capacitor" || type === "capacitor_ceramic_104"
     || type === "capacitor_electrolytic_100uf") {
-    const match = /^(\d+(?:\.\d+)?)(pf|nf|uf|µf|mf|p|n|u|µ)?$/.exec(input);
+    // Ceramic code 104 = 10 x 10^4 pF = 100nF (never 104µF).
+    if (/^\d{3}$/.test(input) && type === "capacitor_ceramic_104") {
+      const pf = Number(input.slice(0, 2)) * 10 ** Number(input[2]);
+      return { variant: pf >= 1000 ? `${trimNumber(pf / 1000)}nF (${input})` : `${pf}pF (${input})` };
+    }
+    if (/mf$/.test(input)) {
+      return { error: "mF is ambiguous — type u for microfarads (2.2u) or n for nanofarads (100n)." };
+    }
+    const match = /^(\d+(?:\.\d+)?)(pf|nf|uf|µf|p|n|u|µ)?$/.exec(input);
     if (!match) return { error: "Use a capacitance like 100n, 2.2u or 220u." };
     const value = Number(match[1]);
     const unit = match[2] ?? "uf";

@@ -39,6 +39,8 @@ export interface SimHooks {
   oled(text: string, newline: boolean): void;
   oledClear(): void;
   tone?(pin: number, freq: number, durationMs?: number): void;
+  /** shiftOut(dataPin, clockPin, order, byte) — bench 74HC595 state. */
+  shiftOut?(dataPin: number, byte: number): void;
   noTone?(pin: number): void;
   servoWrite?(pin: number, angle: number): void;
   /** Virtual keypad: char code of the key the slider selects, 0 = none. */
@@ -77,6 +79,8 @@ const CONSTANTS: Record<string, Value> = {
   INPUT_PULLUP: PIN_MODE.INPUT_PULLUP,
   INPUT_PULLDOWN: 3,
   LED_BUILTIN: 13,
+  LSBFIRST: 0,
+  MSBFIRST: 1,
   A0: 14,
   A1: 15,
   A2: 16,
@@ -1626,6 +1630,8 @@ class Interpreter {
         return 0;
       }
       case "shiftOut":
+        this.hooks.shiftOut?.(Math.floor(a(0)), Math.floor(a(3)) & 0xff);
+        return 0;
       case "analogReference":
       case "analogWriteResolution":
         return 0;

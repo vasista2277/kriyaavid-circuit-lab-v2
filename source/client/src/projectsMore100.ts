@@ -30,7 +30,7 @@ function power(t:Bench,c:Comp):void{
     t.b.wire(t.bb,`+${rail(t)}`,c,"A","#e63946"); t.b.wire(c,"B",t.bb,`-${rail(t)}`,"#111111"); return;
   }
   if(c.type==="camera_module") t.b.wire(t.ard,"3.3V",c,"3V3","#e63946");
-  else if(c.type==="bme280_env") t.b.wire(t.ard,"3.3V",c,"VCC","#e63946");
+  else if(["bme280_env","bmp280","mpu6050","rfid_rc522","nrf24l01_radio","wifi_esp01","apds9960_gesture"].includes(c.type)) t.b.wire(t.ard,"3.3V",c,"VCC","#e63946"); // 3.3V-only chips
   else if(pins.some((p)=>["VCC","VIN","VDD","VS","+5V","+"].includes(p))) t.b.wire(t.bb,`+${rail(t)}`,c,"VCC","#e63946");
   if(pins.includes("GND")||pins.includes("-")||pins.includes("S-GND")) t.b.wire(c,"GND",t.bb,`-${rail(t)}`,"#111111");
 }
@@ -118,7 +118,7 @@ function ultra(t:Bench,x=3.0,z=-2.0,distance=18):Comp{
 }
 function drivers(t:Bench):void{
   const drv=t.b.add("motor_driver",2.55,0.55,{label:"Motor Driver"});
-  t.b.wire(t.ard,"D9",drv,"IN1","#ffd60a"); t.b.wire(t.ard,"D4",drv,"IN2","#f4a261");
+  t.b.wire(t.ard,"D9",drv,"IN1","#ffd60a"); t.b.wire(t.ard,"D7",drv,"IN2","#f4a261");
   t.b.wire(t.ard,"D10",drv,"IN3","#2ec46b"); t.b.wire(t.ard,"D8",drv,"IN4","#2d7bff");
   const bat=t.b.add("battery",2.55,1.95,{label:"Motor Battery Pack (separate)"});
   t.b.wire(bat,"+",drv,"VCC","#e63946"); t.b.wire(drv,"GND",t.bb,`-${rail(t)}`,"#111111");
@@ -436,14 +436,14 @@ void loop() {
       const cond=s.above?`value >= ${s.thr}`:`value < ${s.thr}`;
       if(/correct/i.test(s.on)){
         return finish(t,s,`${head(s)}${decls}int lastValue = -9999;
-void setup() { pinMode(9, OUTPUT); pinMode(4, OUTPUT); pinMode(10, OUTPUT); pinMode(8, OUTPUT); pinMode(11, OUTPUT); ${setupExtra}Serial.begin(9600); Serial.println("${s.title} ready - straight now, slide the ${s.label} to correct"); }
+void setup() { pinMode(9, OUTPUT); pinMode(7, OUTPUT); pinMode(10, OUTPUT); pinMode(8, OUTPUT); pinMode(11, OUTPUT); ${setupExtra}Serial.begin(9600); Serial.println("${s.title} ready - straight now, slide the ${s.label} to correct"); }
 void loop() {
   int value = ${read.expr};
   bool known = value > -900;
   bool correcting = known && (${cond});
   int leftPwm = !known ? 0 : correcting ? 90 : 150;
   int rightPwm = !known ? 0 : correcting ? 200 : 150;
-  analogWrite(9, leftPwm); digitalWrite(4, LOW);
+  analogWrite(9, leftPwm); digitalWrite(7, LOW);
   analogWrite(10, rightPwm); digitalWrite(8, LOW);
   digitalWrite(11, correcting ? HIGH : LOW);
   if (value != lastValue) {
@@ -456,12 +456,12 @@ void loop() {
 `);
       }
       return finish(t,s,`${head(s)}${decls}int lastValue = -9999;
-void setup() { pinMode(9, OUTPUT); pinMode(4, OUTPUT); pinMode(10, OUTPUT); pinMode(8, OUTPUT); pinMode(11, OUTPUT); ${setupExtra}Serial.begin(9600); Serial.println("${s.title} ready - driving now, slide the ${s.label} to stop"); }
+void setup() { pinMode(9, OUTPUT); pinMode(7, OUTPUT); pinMode(10, OUTPUT); pinMode(8, OUTPUT); pinMode(11, OUTPUT); ${setupExtra}Serial.begin(9600); Serial.println("${s.title} ready - driving now, slide the ${s.label} to stop"); }
 void loop() {
   int value = ${read.expr};
   bool known = value > -900;
   bool stopNow = !known || (${cond});
-  analogWrite(9, stopNow ? 0 : 150); digitalWrite(4, LOW);
+  analogWrite(9, stopNow ? 0 : 150); digitalWrite(7, LOW);
   analogWrite(10, stopNow ? 0 : 150); digitalWrite(8, LOW);
   digitalWrite(11, stopNow ? HIGH : LOW);
   if (value != lastValue) {
@@ -576,8 +576,15 @@ function piBench(board:"raspberry_pi_4"|"raspberry_pi_5"):PiBench{
   return {b,pi,bb,rail:3};
 }
 function prail(t:PiBench):number{ t.rail=t.rail>=14?3:t.rail+1; return t.rail; }
-function ppower(t:PiBench,c:Comp):void{
-  if(c.type==="bme280_env"||c.type==="temp_humidity"||c.type==="dht11") t.b.wire(t.pi,"3.3V",c,"VCC","#e63946"); // BME280/DHT on Pi: 3.3V only
+function ppower(t:PiBench,c:Comp,volts?:"3.3V"):void{
+  // MCP3008 on Pi: VDD+VREF from Pi 3.3V so DOUT is 3.3V logic
+  // (5V VDD would drive 5V into GPIO9); AGND+DGND both grounded.
+  if(c.type==="mcp3008_adc"){
+    t.b.wire(t.pi,"3.3V",c,"VDD","#e63946"); t.b.wire(t.pi,"3.3V",c,"VREF","#e63946");
+    t.b.wire(c,"AGND",t.bb,`-${prail(t)}`,"#111111"); t.b.wire(c,"DGND",t.bb,`-${prail(t)}`,"#111111");
+    return;
+  }
+  if(["bme280_env","bmp280","mpu6050","rfid_rc522","nrf24l01_radio","wifi_esp01","apds9960_gesture"].includes(c.type)||c.type==="temp_humidity"||c.type==="dht11"||volts==="3.3V") t.b.wire(t.pi,"3.3V",c,"VCC","#e63946"); // 3.3V domain on Pi
   else t.b.wire(t.bb,`+${prail(t)}`,c,"VCC","#e63946");
   t.b.wire(c,"GND",t.bb,`-${prail(t)}`,"#111111");
 }
@@ -787,6 +794,9 @@ while True:
     case "piPir": {
       if(s.part==="water_flow_yfs201"){
         const c=t.b.add("water_flow_yfs201",3.1,-1.9,{label:s.label,value:0,unit:"L/min",vmin:0,vmax:30}); ppower(t,c);
+        // YF-S201 OUT is open-collector: 10k pull-up to Pi 3.3V.
+        const pu=t.b.add("resistor",3.55,-0.95,{resistance:10000,label:"OUT Pull-Up 10k to 3.3V"});
+        t.b.wire(t.pi,"3.3V",pu,"A","#e63946"); t.b.wire(pu,"B",c,"OUT","#8d99ae");
         t.b.wire(c,"OUT",t.pi,"GPIO27","#ffd60a");
         pled(t,"GPIO17","green",4.0,0.2,"Flow LED"); pbuzzer(t,"GPIO22",4.0,1.4);
         return pfinish(t,s,`${phead(s)}from kriyaavid_sim import FlowSensor
@@ -1075,7 +1085,7 @@ while True:
         const labels=["Line Sensor L","Line Sensor C","Line Sensor R"];
         labels.forEach((label,i)=>{
           const c=t.b.add("tcrt5000_line",4.15,-1.9+i*1.05,{label,value:i===1?860:300,unit:"% line",vmin:0,vmax:100});
-          ppower(t,c); t.b.wire(c,"AO",adc,`CH${i}`,"#ffd60a");
+          ppower(t,c,"3.3V"); t.b.wire(c,"AO",adc,`CH${i}`,"#ffd60a");
         });
         pled(t,"GPIO17","green",4.0,1.6,"Centre LED");
         return pfinish(t,s,`${phead(s)}from gpiozero import MCP3008, LED
@@ -1108,7 +1118,7 @@ while True:
         const parts:Array<[CompType,string,number,string]>=[["ldr","Light Sensor",700,"%"],["soil_moisture","Soil Sensor",450,"%"],["sound_sensor","Sound Sensor",380,"%"]];
         parts.forEach(([type,label,value,unit],i)=>{
           const c=t.b.add(type,4.15,-1.9+i*1.05,{label,value,unit,vmin:0,vmax:100});
-          ppower(t,c); t.b.wire(c,"OUT",adc,`CH${i}`,"#ffd60a");
+          ppower(t,c,"3.3V"); t.b.wire(c,"OUT",adc,`CH${i}`,"#ffd60a");
         });
         pled(t,"GPIO17","green",4.0,1.6,"Log LED"); pbutton(t,"GPIO27",3.0,1.6,"Marker Button");
         return pfinish(t,s,`${phead(s)}from gpiozero import MCP3008, LED, Button
@@ -1133,7 +1143,7 @@ while True:
       const part=(s.part||"ldr") as CompType;
       const startQ=s.above?s.lo+(s.thr-s.lo)*0.35:s.hi-(s.hi-s.thr)*0.35;
       const startRaw=Math.max(0,Math.min(1023,Math.round(((startQ-s.lo)/Math.max(1,s.hi-s.lo))*1023)));
-      const c=t.b.add(part,4.15,-1.7,{label:s.label,value:startRaw,unit:s.unit,vmin:s.lo,vmax:s.hi}); ppower(t,c);
+      const c=t.b.add(part,4.15,-1.7,{label:s.label,value:startRaw,unit:s.unit,vmin:s.lo,vmax:s.hi}); ppower(t,c,"3.3V");
       const pins=pinDefs(part);
       const sig=pins.includes("AO")?"AO":pins.includes("WIPER")?"WIPER":pins.includes("DATA")?"DATA":"OUT";
       // Analog signal goes to MCP3008 CH0. DIN is SPI data FROM the

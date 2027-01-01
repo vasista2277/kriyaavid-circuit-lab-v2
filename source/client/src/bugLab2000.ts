@@ -182,7 +182,7 @@ const baseline = (): R => {
   const bad = blocking(blink);
   if (bad.length) return `Baseline Blink no longer clean: ${bad.map((c) => c.text).join(" | ")}`;
   if (ALL.length !== 207) return `Registry drifted: ${ALL.length} parts, expected 207`;
-  if (MENTOR_ITEMS.length !== 318) return `Catalogue drifted: ${MENTOR_ITEMS.length}, expected 318`;
+  if (MENTOR_ITEMS.length !== 568) return `Catalogue drifted: ${MENTOR_ITEMS.length}, expected 568`;
   return null;
 };
 
@@ -1462,14 +1462,14 @@ function lane21(): Case[] {
 
 function lane22(): Case[] {
   const cases: Case[] = [];
-  cases.push(mk(22, "Catalogue counts 71+30+100+100+7+10=318 labelled separately", () => {
+  cases.push(mk(22, "Catalogue counts 71+30+100+100+7+10+250=568 labelled separately", () => {
     const counts = { lesson: itemsOf("lesson").length, classic: itemsOf("classic").length,
-      new: itemsOf("new").length, more: itemsOf("more").length, example: itemsOf("example").length, pi: itemsOf("pi").length };
-    const want = { lesson: 71, classic: 30, new: 100, more: 100, example: 7, pi: 10 };
+      new: itemsOf("new").length, more: itemsOf("more").length, example: itemsOf("example").length, pi: itemsOf("pi").length, nocode: itemsOf("nocode").length };
+    const want = { lesson: 71, classic: 30, new: 100, more: 100, example: 7, pi: 10, nocode: 250 };
     return JSON.stringify(counts) === JSON.stringify(want)
       ? null : `counts ${JSON.stringify(counts)}`;
   }, baseline));
-  cases.push(mk(22, "No duplicate mentor ids in 318", () => {
+  cases.push(mk(22, "No duplicate mentor ids in 568", () => {
     const ids = MENTOR_ITEMS.map((i) => i.id);
     return new Set(ids).size === ids.length ? null : "duplicate mentor ids";
   }, baseline));
@@ -1506,10 +1506,10 @@ function lane22(): Case[] {
       ? null : `${PROJECTS100.length}/${PROJECTS30.length}/${PI_PROJECTS.length}`, baseline));
   cases.push(mk(22, "EXAMPLES count 7", () =>
     EXAMPLES.length === 7 ? null : `${EXAMPLES.length} examples`, baseline));
-  cases.push(mk(22, "Search true-empty across 318 + clear restores 318", () => {
+  cases.push(mk(22, "Search true-empty across 568 + clear restores 568", () => {
     const search = (q: string) => MENTOR_ITEMS.filter((i) =>
       !q.trim() || i.title.toLowerCase().includes(q.trim().toLowerCase()));
-    return search("zzz-no-such-item-qqq").length === 0 && search("").length === 318
+    return search("zzz-no-such-item-qqq").length === 0 && search("").length === 568
       ? null : "search/clear broken";
   }, baseline));
   cases.push(mk(22, "Duplicate titles bounded: ids still unique per item", () => {
@@ -2470,7 +2470,7 @@ function lane46(): Case[] {
   const cases: Case[] = [];
   const claims: Array<[string, () => R]> = [
     ["207 parts claim true", () => ALL.length === 207 ? null : `${ALL.length}`],
-    ["318 catalogue claim true", () => MENTOR_ITEMS.length === 318 ? null : `${MENTOR_ITEMS.length}`],
+    ["568 catalogue claim true", () => MENTOR_ITEMS.length === 568 ? null : `${MENTOR_ITEMS.length}`],
     ["71 lessons claim true", () => LESSONS71.length === 71 ? null : `${LESSONS71.length}`],
     ["Pi pack separate 10", () => itemsOf("pi").length === 10 ? null : "pi count"],
     ["Std bands within 3–12", () => {
@@ -2648,7 +2648,7 @@ function lane50(): Case[] {
   const cases: Case[] = [];
   const gate: Array<[string, () => R]> = [
     ["207 parts", () => ALL.length === 207 ? null : `${ALL.length}`],
-    ["318 catalogue", () => MENTOR_ITEMS.length === 318 ? null : `${MENTOR_ITEMS.length}`],
+    ["568 catalogue", () => MENTOR_ITEMS.length === 568 ? null : `${MENTOR_ITEMS.length}`],
     ["71 lessons non-blank", () => LESSONS71.every((l) => l.meta.title.trim()) ? null : "blank lesson"],
     ["Blink clean", () => cleanOrAdvice(blinkProject())],
     ["Blink compiles", () => checkOk(blinkProject().code)],

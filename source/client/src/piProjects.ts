@@ -21,10 +21,19 @@ function bench(board: "raspberry_pi_4" | "raspberry_pi_5", ram: string): Bench {
   return { b, pi, bb, rail: 3 };
 }
 function rail(t: Bench): number { t.rail = t.rail >= 14 ? 3 : t.rail + 1; return t.rail; }
-function power(t: Bench, c: Comp): void {
+function power(t: Bench, c: Comp, volts?: "3.3V"): void {
+  // MCP3008 on Pi: VDD+VREF from Pi 3.3V so DOUT is 3.3V logic
+  // (5V VDD would drive 5V into GPIO9); AGND+DGND both grounded.
+  if (c.type === "mcp3008_adc") {
+    t.b.wire(t.pi, "3.3V", c, "VDD", "#e63946");
+    t.b.wire(t.pi, "3.3V", c, "VREF", "#e63946");
+    t.b.wire(c, "AGND", t.bb, `-${rail(t)}`, "#111111");
+    t.b.wire(c, "DGND", t.bb, `-${rail(t)}`, "#111111");
+    return;
+  }
   // OV7670 is 3.3V only: 3V3 from Pi 3.3V pin, never the 5V rail.
   if (c.type === "camera_module") t.b.wire(t.pi, "3.3V", c, "3V3", "#e63946");
-  else if (c.type === "bme280_env") t.b.wire(t.pi, "3.3V", c, "VCC", "#e63946"); // BME280 3.3V only, never 5V rail
+  else if (c.type === "bme280_env" || volts === "3.3V") t.b.wire(t.pi, "3.3V", c, "VCC", "#e63946");
   else t.b.wire(t.bb, `+${rail(t)}`, c, "VCC", "#e63946");
   t.b.wire(c, "GND", t.bb, `-${rail(t)}`, "#111111");
 }
@@ -249,13 +258,13 @@ while True:
     band: "Std 10–11",
     goal: "Soil moisture through MCP3008 ADC (Pi has no analog pins) plus simulated photo log.",
     parts: ["Raspberry Pi 5", "Breadboard", "Soil Moisture Sensor", "MCP3008 ADC", "Camera Module (sim)", "LED", "220Ω Resistor"],
-    wiring: ["Soil VCC/GND rails, AO → MCP3008 CH0 (analog channel 0).", "MCP3008 CLK→GPIO11, DOUT→GPIO9, DIN→GPIO10, CS→GPIO8, VCC/GND rails.", "Camera SDA→GPIO2, SCL→GPIO3. Alert LED · Amber · 5 mm on GPIO17 through Resistor 220 ohm 1/4W 5%."],
+    wiring: ["Soil VCC from Pi 3.3V (never 5V into the ADC), GND rail, AO → MCP3008 CH0 (analog channel 0).", "MCP3008 CLK→GPIO11, DOUT→GPIO9, DIN→GPIO10, CS→GPIO8, VDD+VREF from Pi 3.3V, AGND+DGND to GND rail.", "Camera SDA→GPIO2, SCL→GPIO3. Alert LED · Amber · 5 mm on GPIO17 through Resistor 220 ohm 1/4W 5%."],
     challenge: "Water only after two dry readings in a row.",
     expected: "Run → moisture % prints; dry soil raises alert + simulated snapshot.",
     build: () => {
       const t = bench("raspberry_pi_5", "8GB RAM");
       const soil = t.b.add("soil_moisture", 2.7, -1.7, { label: "Soil Moisture", value: 620, unit: "% moisture", vmin: 0, vmax: 100 });
-      power(t, soil);
+      power(t, soil, "3.3V");
       const adcPart = adc(t, 3.9, -0.7);
       t.b.wire(soil, "AO", adcPart, "CH0", "#ffd60a");
       i2cPart(t, "camera_module", "Camera (sim)", 2.8, 0.5, 512);
@@ -418,7 +427,8 @@ while True:
     build: () => {
       const t = bench("raspberry_pi_4", "4GB RAM");
       const knob = t.b.add("potentiometer", 2.7, -1.6, { label: "CT Feed (sim)", value: 400 });
-      power(t, knob);
+      t.b.wire(t.pi, "3.3V", knob, "A", "#e63946");
+      t.b.wire(knob, "B", t.bb, `-${rail(t)}`, "#111111");
       const adcPart = adc(t, 3.9, -0.7);
       t.b.wire(knob, "WIPER", adcPart, "CH0", "#ffd60a");
       led(t, "GPIO17", "amber", 3.8, 0.9, "Peak LED");
@@ -449,13 +459,13 @@ while True:
     band: "Std 11–12",
     goal: "Feature thresholds (energy/ZCR) classify simulated sound clips with honest accuracy.",
     parts: ["Raspberry Pi 5", "Breadboard", "Sound Sensor", "MCP3008 ADC", "3× LED", "3× 220Ω Resistors"],
-    wiring: ["Sound sensor VCC/GND rails, OUT → MCP3008 CH0 (analog channel 0).", "MCP3008 CLK→GPIO11, DOUT→GPIO9, DIN→GPIO10, CS→GPIO8.", "Class LEDs · Green/Blue/Amber · 5 mm on GPIO17/GPIO27/GPIO22 through Resistor 220 ohm 1/4W 5% each."],
+    wiring: ["Sound sensor VCC from Pi 3.3V, GND rail, OUT → MCP3008 CH0 (analog channel 0).", "MCP3008 CLK→GPIO11, DOUT→GPIO9, DIN→GPIO10, CS→GPIO8.", "Class LEDs · Green/Blue/Amber · 5 mm on GPIO17/GPIO27/GPIO22 through Resistor 220 ohm 1/4W 5% each."],
     challenge: "Tune thresholds and watch UNSURE rate change.",
     expected: "Run → energy/ZCR features, class or UNSURE, running accuracy prints. Concept model, not trained ML.",
     build: () => {
       const t = bench("raspberry_pi_5", "8GB RAM");
       const sound = t.b.add("sound_sensor", 2.7, -1.6, { label: "Sound Sensor", value: 250, unit: "% sound", vmin: 0, vmax: 100 });
-      power(t, sound);
+      power(t, sound, "3.3V");
       const adcPart = adc(t, 3.9, -0.8);
       t.b.wire(sound, "OUT", adcPart, "CH0", "#ffd60a");
       led(t, "GPIO17", "green", 3.2, 0.8, "Class A LED");

@@ -2,7 +2,7 @@
 // safer panels #44/#48/#63 with fail-safe defaults, validator teaching
 // check, attribution. The simulator workbench is the main screen (App.tsx).
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { LESSONS } from "./lessons";
 import { LESSONS71, lessonWiringSteps } from "./lessons71";
 import type { Project } from "./circuit";
@@ -330,6 +330,16 @@ export function LessonsDrawer({
   // Catalogue virtualization: one window of lesson cards at a
   // time, grown by sentinel scroll or the Show more button.
   const [lessonsShown, setLessonsShown] = useState(18);
+  // Teacher changing the class band while the drawer is mounted
+  // must move the filter (lane19 B8) — initialBand is not one-shot.
+  const prevInitialBand = useRef(initialBand);
+  useEffect(() => {
+    if (prevInitialBand.current !== initialBand) {
+      prevInitialBand.current = initialBand;
+      setBand(initialBand);
+      setLessonsShown(18);
+    }
+  }, [initialBand]);
   const lessonSentinelRef = useRef<IntersectionObserver | null>(null);
   const lessonSentinel = (el: HTMLLIElement | null) => {
     lessonSentinelRef.current?.disconnect();
@@ -346,9 +356,16 @@ export function LessonsDrawer({
     return LESSONS71.filter((l) =>
       (band === "All bands" || bandOverlap(l.meta.band, band)) &&
       (priority === "All priorities" || l.meta.priority === priority) &&
-      searchMatches(`lesson ${l.meta.no} #${l.meta.no} ${l.meta.title} ${l.meta.parts.join(" ")} ${l.meta.priority}`, q));
+      // Haystack carries the visible words (band, Simulation-only,
+      // goal), not only internal codes (lane19 B9): "simulation
+      // only" and "Std 6-7" must find what the card shows.
+      searchMatches(`lesson ${l.meta.no} #${l.meta.no} ${l.meta.title} Std ${l.meta.band} ${BAND_LABEL[l.meta.band] ?? ""} ${l.meta.kriyaavidBand} ${l.goal} ${l.meta.parts.join(" ")} ${priorityLabel(l.meta.priority)} ${l.meta.status} ${l.model === "wired" ? "fully wired" : "practice model simulation only"}`, q));
   }, [search, band, priority]);
-  const lesson = LESSONS71.find((l) => l.meta.no === selectedNo) ?? LESSONS71[0];
+  // Detail follows the filter (lane19 B9): a selected lesson the
+  // search/band excludes never stays loadable below "no match".
+  const lesson = shown.find((l) => l.meta.no === selectedNo) ?? shown[0]
+    ?? LESSONS71.find((l) => l.meta.no === selectedNo) ?? LESSONS71[0];
+  const lessonInFilter = shown.some((l) => l.meta.no === lesson?.meta.no);
   const p0 = lesson ? LESSONS.find((l) => l.no === lesson.meta.no) : undefined;
   const preview = useMemo(() => lesson?.build(), [lesson]);
   // Never-blank guard AFTER hooks: an empty registry is a named error
@@ -363,7 +380,10 @@ export function LessonsDrawer({
     );
   }
   const wiring = lessonWiringSteps(preview);
+  // Dropdown counts are overlap ("fits this class"); the header
+  // split is exact-band so it sums to 71 (lane19 B8).
   const bandCount = (b: string) => LESSONS71.filter((l) => bandOverlap(l.meta.band, b)).length;
+  const exactBandCount = (b: string) => LESSONS71.filter((l) => l.meta.band === b).length;
 
   return (
     <section aria-labelledby="lessons-heading" className={embedded ? "w-full py-2" : "mx-auto w-full max-w-6xl px-3 py-4 sm:px-4"}>
@@ -380,8 +400,8 @@ export function LessonsDrawer({
       <p className="mt-2 text-sm text-[var(--dim)]">
         {teacherMode
           ? <>Every Catalogue71 lesson loads on the bench pre-wired with matching sketch.ino — press Run and it
-            works. Bands: Classes 3–6 ({bandCount("3-6")}) · 6–7 ({bandCount("6-7")}) · 8–9 ({bandCount("8-9")}) ·
-            10 ({bandCount("10")}) · 11–12 ({bandCount("11-12")}). Priorities P0 21 · P1 24 · P2 19 · P3 1 ·
+            works. Exact bands: Classes 3–6 ({exactBandCount("3-6")}) · 6–7 ({exactBandCount("6-7")}) · 8–9 ({exactBandCount("8-9")}) ·
+            10 ({exactBandCount("10")}) · 11–12 ({exactBandCount("11-12")}) = 71. The class filter below counts every lesson that fits that class, so its counts overlap. Priorities P0 21 · P1 24 · P2 19 · P3 1 ·
             Simulation-only safe redesigns: 6.</>
           : <>Pick a lesson for your class. Load it ready-made, or build it step by step with the mentor.</>}
         {" "}Lessons marked <strong>practice model</strong> use
@@ -408,7 +428,7 @@ export function LessonsDrawer({
             onChange={(e) => { if (!bandLocked) { setBand(e.target.value); setLessonsShown(18); } }}
             className="mt-1 w-full rounded-lg border-2 border-[var(--border)] bg-[var(--surface)] px-3 text-base">
             {BANDS.map((b) => (
-              <option key={b} value={b}>{b === "All bands" ? (teacherMode ? "All bands (71)" : "All bands") : teacherMode ? `${BAND_LABEL[b]} (${bandCount(b)})` : BAND_LABEL[b]}</option>
+              <option key={b} value={b}>{b === "All bands" ? (teacherMode ? "All bands (71)" : "All bands") : teacherMode ? `${BAND_LABEL[b]} (${bandCount(b)} fit)` : BAND_LABEL[b]}</option>
             ))}
           </select>
         </label>
@@ -497,6 +517,7 @@ export function LessonsDrawer({
         )}
       </ul>
 
+      {lessonInFilter && (
       <article className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--warm)] p-4" aria-label={`Lesson ${lesson.meta.no} detail`}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -572,6 +593,7 @@ export function LessonsDrawer({
         <p className="text-sm">{lesson.meta.safety}. Low-voltage, teacher-supervised; simulated readings are never reported as measured.</p>
         {p0 && <p className="mt-1 text-sm"><strong>Teacher:</strong> {p0.teacher}</p>}
       </article>
+      )}
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <ParkingPanel />

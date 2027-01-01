@@ -56,7 +56,7 @@ export function codeToBlocks(code: string): CodeBlock[] {
         label: `Note: ${trimmed0.replace(/^\/\/|^#/, "").trim()}`,
         raw, numbers: [], supported: true };
     }
-    const numbers = [...raw.matchAll(/-?\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+    const numbers = editableNumbers(raw);
     for (const [re, kind, icon, label] of RULES) {
       const m = re.exec(raw);
       if (m) return { id: `b${i}`, line: i, kind, icon, label: label(m), raw, numbers, supported: true };
@@ -71,22 +71,62 @@ export function codeToBlocks(code: string): CodeBlock[] {
   });
 }
 
-/** Replace the nth number in a block's line; returns new full code. */
+/** Numbers a student may edit: never inside strings/comments, never
+ *  part of an identifier (DHT22, A0), hex/binary, or a subtraction
+ *  sign (lane16: block editing corrupted all of those). */
+export function editableNumbers(raw: string): number[] {
+  const masked = raw
+    .replace(/"(?:[^"\\]|\\.)*"/g, (m) => " ".repeat(m.length))
+    .replace(/'(?:[^'\\]|\\.)*'/g, (m) => " ".repeat(m.length))
+    .replace(/\/\/.*$/, (m) => " ".repeat(m.length))
+    .replace(/(^|\s)#.*$/, (m) => " ".repeat(m.length));
+  const out: number[] = [];
+  for (const m of masked.matchAll(/(?<![\w.])-?\d+(?:\.\d+)?(?![\w.])/g)) {
+    // A leading minus is subtraction unless it follows ( , = or an operator.
+    const before = masked.slice(0, m.index).trimEnd();
+    if (m[0].startsWith("-") && /[\w)]$/.test(before)) {
+      out.push(Number(m[0].slice(1)));
+    } else out.push(Number(m[0]));
+  }
+  return out;
+}
+
+/** Replace the nth editable number in a block's line. */
 export function editBlockNumber(code: string, line: number, nth: number, value: number): string {
   const lines = code.split("\n");
   const raw = lines[line];
   if (raw === undefined) return code;
+  const masked = raw
+    .replace(/"(?:[^"\\]|\\.)*"/g, (m) => " ".repeat(m.length))
+    .replace(/'(?:[^'\\]|\\.)*'/g, (m) => " ".repeat(m.length))
+    .replace(/\/\/.*$/, (m) => " ".repeat(m.length));
   let seen = -1;
-  lines[line] = raw.replace(/-?\d+(?:\.\d+)?/g, (m) => {
+  let result = raw;
+  for (const m of masked.matchAll(/(?<![\w.])-?\d+(?:\.\d+)?(?![\w.])/g)) {
     seen++;
-    return seen === nth ? String(value) : m;
-  });
+    if (seen !== nth) continue;
+    const before = masked.slice(0, m.index).trimEnd();
+    const keepMinus = m[0].startsWith("-") && /[\w)]$/.test(before);
+    const start = m.index + (keepMinus ? 1 : 0);
+    result = raw.slice(0, start) + String(value) + raw.slice(m.index + m[0].length);
+    break;
+  }
+  lines[line] = result;
   return lines.join("\n");
+}
+
+/** Structural lines (setup/loop/braces/includes) cannot be moved or
+ *  deleted as blocks — that silently breaks the sketch (lane16). */
+export function isStructuralLine(raw: string): boolean {
+  const t = raw.trim();
+  return /^void\s+(setup|loop)\s*\(/.test(t) || t === "{" || t === "}" ||
+    t === "};" || /^#include/.test(t) || /^while\s+True\s*:/.test(t);
 }
 
 export function deleteBlockLine(code: string, line: number): string {
   const lines = code.split("\n");
   if (line < 0 || line >= lines.length) return code;
+  if (isStructuralLine(lines[line] ?? "")) return code;
   lines.splice(line, 1);
   return lines.join("\n");
 }
@@ -95,6 +135,7 @@ export function moveBlockLine(code: string, line: number, dir: -1 | 1): string {
   const lines = code.split("\n");
   const j = line + dir;
   if (line < 0 || j < 0 || line >= lines.length || j >= lines.length) return code;
+  if (isStructuralLine(lines[line] ?? "") || isStructuralLine(lines[j] ?? "")) return code;
   const tmp = lines[line] as string;
   lines[line] = lines[j] as string;
   lines[j] = tmp;

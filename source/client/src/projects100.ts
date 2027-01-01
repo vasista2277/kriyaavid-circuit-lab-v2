@@ -24,7 +24,7 @@ function bench(): Bench {
 function rail(t: Bench): number { t.rail = t.rail >= 14 ? 3 : t.rail + 1; return t.rail; }
 function power(t: Bench, c: Comp): void {
   if (c.type === "camera_module") t.b.wire(t.ard, "3.3V", c, "3V3", "#e63946");
-  else if (c.type === "bme280_env") t.b.wire(t.ard, "3.3V", c, "VCC", "#e63946"); // BME280 3.3V only
+  else if (["bme280_env","bmp280","mpu6050","rfid_rc522","nrf24l01_radio","wifi_esp01","apds9960_gesture"].includes(c.type)) t.b.wire(t.ard, "3.3V", c, "VCC", "#e63946"); // 3.3V-only chips
   else t.b.wire(t.bb, `+${rail(t)}`, c, "VCC", "#e63946");
   t.b.wire(c, "GND", t.bb, `-${rail(t)}`, "#111111");
 }
@@ -186,7 +186,17 @@ function uartModule(t: Bench, type: CompType, label: string, value: number, unit
   const rx = type === "hc05_bluetooth" || type === "bluetooth_hm10" ? "RXD" : "RX";
   // UART truth: module TX -> D10 (SoftwareSerial RX), D11 -> module RX.
   t.b.wire(c, tx, t.ard, "D10", "#2d7bff");
-  t.b.wire(t.ard, "D11", c, rx, "#9b5de5");
+  if (type === "hc05_bluetooth") {
+    // HC-05 RX logic is 3.3V: 1k/2k divider from board TX (D11).
+    const d1 = t.b.add("resistor", 3.75, -1.45, { resistance: 1000, label: "RX Divider 1k" });
+    const d2 = t.b.add("resistor", 4.6, -1.45, { resistance: 2000, label: "RX Divider 2k" });
+    t.b.wire(t.ard, "D11", d1, "A", "#9b5de5");
+    t.b.wire(d1, "B", c, rx, "#9b5de5");
+    t.b.wire(c, rx, d2, "A", "#8d99ae");
+    t.b.wire(d2, "B", t.bb, `-${rail(t)}`, "#111111");
+  } else {
+    t.b.wire(t.ard, "D11", c, rx, "#9b5de5");
+  }
   if (type === "lora_module") {
     t.b.wire(c, "M0", t.bb, `-${rail(t)}`, "#111111");
     t.b.wire(c, "M1", t.bb, `-${rail(t)}`, "#111111");

@@ -34,7 +34,7 @@ type MentorItem, type MentorStep,
 } from "./mentor";
 import { MACRO_PHASES, macroPhaseOf, understandCard } from "./understand";
 import { safeGet, safeRemove, safeSet } from "./safeStorage";
-import { searchMatches } from "./searchText";
+import { searchMatches, searchRank } from "./searchText";
 
 export type MentorMode = "scratch" | "guided" | "challenge";
 
@@ -309,14 +309,14 @@ export function MentorPanel(props: MentorPanelProps) {
   const doneCount = firstNotDone === -1 ? verdicts.length : firstNotDone;
 
   const trulyComplete =
-    diff.checksClean && diff.wiresCorrect === diff.wiresTotal &&
+    diff.checksClean && !diff.codeError && diff.wiresCorrect === diff.wiresTotal &&
     diff.extraWires.length === 0 &&
     diff.missingParts.length === 0 && (props.ranFresh || props.running) &&
     acked.has(plan.steps.find((s) => s.phase === "observe")?.id ?? "");
 
   useEffect(() => {
     if (trulyComplete && !completed) setCompleted(true);
-    if (!trulyComplete && completed && (diff.wiresCorrect < diff.wiresTotal || diff.extraWires.length > 0 || !diff.checksClean)) {
+    if (!trulyComplete && completed && (diff.wiresCorrect < diff.wiresTotal || diff.extraWires.length > 0 || !diff.checksClean || diff.codeError)) {
       setCompleted(false); // edit-after-complete re-verifies, never fake
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -386,7 +386,7 @@ export function MentorPanel(props: MentorPanelProps) {
   // problems (shorts/wrong pins still block).
   const tryProven = step.phase === "try" && tryChanged
     && (props.ranFresh || props.running)
-    && diff.checksClean;
+    && diff.checksClean && !diff.codeError;
   useEffect(() => {
     if (step.phase === "try" && !acked.has(step.id) && !tryBase) {
       const h = benchTryHash(props.live, props.inputSignature);
@@ -494,7 +494,9 @@ export function MentorPanel(props: MentorPanelProps) {
     const q = pickerQ.trim().toLowerCase();
     return MENTOR_ITEMS.filter((i) =>
       (!props.allowedKinds || props.allowedKinds.has(i.kind))
-      && searchMatches(`${i.kindLabel} ${i.title} ${i.band}${i.kind === "nocode" ? " non-microcontroller no microcontroller without microcontroller nocode no-code battery solar" : ""}`, q));
+      && searchMatches(`${i.kind} ${i.title} ${i.band} ${i.goal} ${(i.parts ?? []).join(" ")} ${i.challenge ?? ""} ${i.expected ?? ""}${i.kind === "nocode" ? " non-microcontroller no microcontroller without microcontroller nocode no-code battery solar" : " microcontroller coded"}`, q))
+      // Ranked (lane19 B10): exact title first, not collection order.
+      .sort((a, b) => searchRank(a.title, q) - searchRank(b.title, q));
   }, [pickerQ, props.allowedKinds]);
   const pickerItems = pickerAll.slice(0, pickerShown);
 
@@ -546,7 +548,7 @@ export function MentorPanel(props: MentorPanelProps) {
             </button>
             <button type="button" aria-label="Choose another lesson or project for the mentor"
               className="min-h-11 flex-none whitespace-nowrap rounded-full border border-white/35 bg-white/15 px-3 text-sm font-bold text-white"
-              onClick={() => { setShowPicker((v) => !v); setSheet("full"); requestAnimationFrame(() => { if (mentorScrollRef.current) mentorScrollRef.current.scrollTop = 0; }); }}>
+              onClick={() => { if (!showPicker) { setPickerQ(""); setPickerShown(40); } setShowPicker((v) => !v); setSheet("full"); requestAnimationFrame(() => { if (mentorScrollRef.current) mentorScrollRef.current.scrollTop = 0; }); }}>
               {props.teacherMode ? "All 568" : "All"}
             </button>
             <button type="button" aria-label="Collapse mentor panel"
@@ -1185,15 +1187,13 @@ export function MentorPanel(props: MentorPanelProps) {
                     <p className="font-extrabold text-[var(--navy)]">⚠ {coached.title}</p>
                     <p>{coached.cause}</p>
                     <p><strong>Fix:</strong> {coached.fix}</p>
-                    {props.teacherMode && (
-                    <details>
-                      <summary className="flex min-h-11 cursor-pointer items-center text-xs font-bold">Teacher detail (raw Checks text)</summary>
-                      <p className="font-mono text-xs">{coached.raw}</p>
-                    </details>
-                    )}
+                    <p className="mt-1 rounded-lg bg-[var(--surface)] p-1.5 text-xs"><strong>Exact Checks words:</strong> {coached.raw}</p>
                   </div>
                 );
               })}
+              {diff.problems.length > 5 && (
+                <p className="mt-2 text-sm font-bold">+ {diff.problems.length - 5} more problem(s) in Checks — fix these first, then look again.</p>
+              )}
               {!diff.codeMatches && props.canRestoreReadyCode && props.onRestoreReadyCode && (
                 <button type="button" className={`${btnPrimary} mt-2 w-full`}
                   aria-label="Restore the ready code for this project"
@@ -1208,12 +1208,7 @@ export function MentorPanel(props: MentorPanelProps) {
                     <p className="font-extrabold text-[var(--navy)]">⚠ {coached.title}</p>
                     <p>{coached.cause}</p>
                     <p><strong>Fix:</strong> {coached.fix}</p>
-                    {props.teacherMode && (
-                    <details>
-                      <summary className="flex min-h-11 cursor-pointer items-center text-xs font-bold">Teacher detail (raw compiler text)</summary>
-                      <p className="font-mono text-xs">{coached.raw}</p>
-                    </details>
-                    )}
+                    <p className="mt-1 rounded-lg bg-[var(--surface)] p-1.5 text-xs"><strong>Exact code-check words:</strong> {coached.raw}</p>
                   </div>
                 );
               })()}

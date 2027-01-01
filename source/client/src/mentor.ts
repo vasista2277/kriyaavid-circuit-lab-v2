@@ -48,6 +48,7 @@ export interface MentorItem {
   expected?: string;
   model: "wired" | "simulated";
   safety?: string;
+  parts?: string[];
   isPi: boolean;
   build: () => Project;
 }
@@ -64,6 +65,7 @@ function fromProject30(p: Project30, kind: ItemKind, kindLabel: string, i: numbe
     goal: p.goal,
     challenge: p.challenge,
     expected: p.expected,
+    parts: p.parts,
     model: "wired",
     isPi: kind === "pi" || p.title.startsWith("Pi "),
     build: p.build,
@@ -83,6 +85,7 @@ export const MENTOR_ITEMS: MentorItem[] = [
     challenge: l.reflect,
     model: l.model,
     safety: l.meta.safety,
+    parts: l.meta.parts,
     isPi: false,
     build: l.build,
   })),
@@ -215,8 +218,13 @@ const FIXED_IDENTITY = new Set<string>([
 export const variantShown = (type: CompType) => !FIXED_IDENTITY.has(type);
 
 const KIND_ORDER: Record<string, number> = {
-  board: 0, power: 1, input: 2, sensor: 3, passive: 4, module: 5, actuator: 6, display: 7,
+  board: 0, power: 1, input: 3, sensor: 4, passive: 5, module: 6, actuator: 7, display: 8,
 };
+/** Breadboard is infrastructure, not a passive load: board, then
+ *  breadboard, then power source, before any part that plugs in
+ *  (lane05/15: sensors were placed before the board they plug into). */
+const placeRank = (c: Comp): number =>
+  c.type === "breadboard" ? 1.5 : (KIND_ORDER[COMP_META[c.type].kind] ?? 9);
 
 function zoneHint(c: Comp, all: Comp[]): string {
   const xs = all.map((x) => x.x), zs = all.map((x) => x.z);
@@ -277,7 +285,7 @@ export function buildMentorPlan(item: MentorItem): MentorPlan {
     grouped.set(key, list);
   }
   const partsList = [...grouped.values()]
-    .sort((a, b) => (KIND_ORDER[COMP_META[a[0]!.type].kind] ?? 9) - (KIND_ORDER[COMP_META[b[0]!.type].kind] ?? 9))
+    .sort((a, b) => placeRank(a[0]!) - placeRank(b[0]!))
     .map((list) => ({
       type: list[0]!.type, name: exactPartName(list[0]!), spec: exactPartSpec(list[0]!),
       count: list.length, labels: list.map((c) => exactPartName(c)),
@@ -341,8 +349,7 @@ export function buildMentorPlan(item: MentorItem): MentorPlan {
   // top-level rank stays monotonic while a Std 3 learner finishes
   // one part at a time. Invariants: a wire is emitted only after
   // BOTH endpoint parts are placed (orderAudit proves it).
-  const placeOrder = [...solution.components].sort(
-    (a, b) => (KIND_ORDER[COMP_META[a.type].kind] ?? 9) - (KIND_ORDER[COMP_META[b.type].kind] ?? 9));
+  const placeOrder = [...solution.components].sort((a, b) => placeRank(a) - placeRank(b));
   const placedIds = new Set<string>();
   const emittedWires = new Set<string>();
   let wireNo = 0;
@@ -522,6 +529,10 @@ export interface BenchDiff {
   placed: Array<{ type: CompType; name: string; have: number; need: number; extra: number; solIds: string[] }>;
   missingParts: string[];
   extraParts: string[];
+  /** Same-type part placed with the WRONG exact variant, named with
+   *  the required variant (lane14 B1: Mentor must say "change the
+   *  variant", never "place first / remove correct wires"). */
+  wrongVariants: string[];
   wires: WireVerdict[];
   wiresCorrect: number;
   wiresTotal: number;
@@ -553,6 +564,12 @@ function pinClass(type: CompType, pin: string): string {
   }
   if (pin === "GND2" || pin === "S-GND" || pin === "LED-GND") return "GND";
   if (pin === "COM2") return "COM";
+  // Symmetric two-leg parts: legs have no polarity, swapping them
+  // is electrically identical and must tick done (lane05 B6).
+  if ((type === "resistor" || type === "pushbutton" || type === "arcade_button"
+    || type === "fuse_glass" || type === "inductor_10uh" || type === "ntc_thermistor"
+    || type === "ldr" || type === "flex_sensor" || type === "force_sensor_fsr") && (pin === "A" || pin === "B"))
+    return "AB";
   return logicalBoardPin(type, pin);
 }
 
@@ -599,7 +616,10 @@ export function diffBench(plan: MentorPlan, live: Project): BenchDiff {
   /** Every graph node that is electrically this terminal: the pin
    *  itself plus same-rail / same-row-bank breadboard holes. */
   const terminalNodes = (c: Comp, pin: string): string[] => {
-    if (c.type !== "breadboard") return [nodeOf(c, pin)];
+    if (c.type !== "breadboard") {
+      if (pinClass(c.type, pin) === "AB") return [nodeOf(c, "A"), nodeOf(c, "B")];
+      return [nodeOf(c, pin)];
+    }
     const sign = railSign(pin);
     if (sign) return Array.from({ length: 14 }, (_, i) => `${c.id}:${sign}${i + 1}`);
     const m = /^(\d+)([a-j])$/.exec(pin);
@@ -719,36 +739,79 @@ export function diffBench(plan: MentorPlan, live: Project): BenchDiff {
     .filter((c) => !assignedLive.has(c.id))
     .map((c) => exactPartName(c));
 
-  // Ground / 5V equivalence terminals (step text promises these
-  // count): a ground step is satisfied by controller GND, battery −
-  // or any − rail hole; a 5V step by board 5V or any + rail hole.
-  const groundNodes: string[] = [];
-  const supply5Nodes: string[] = [];
+  // Ground / 5V equivalence (FIXED lane03/05/15 P0): a module
+  // ground/power step also counts when that pin's live net reaches
+  // the real source (board GND/5V or battery -/+), e.g. module GND
+  // wired straight to board GND instead of the - rail. The old code
+  // expanded BOTH ends to every ground/5V node unconditionally, so
+  // 1,513/6,381 steps ticked correct with ZERO wires. Now: exact
+  // terminal intersection, or the non-source end reaching the
+  // source through live wires. Board/battery -> rail steps are
+  // exact-only (the source reaching itself proves nothing).
+  const sourceGroundNodes: string[] = [];
+  const sourceSupplyNodes: string[] = [];
   for (const [solId, liveId] of assign) {
     const sc = solById.get(solId);
     const lc = liveById.get(liveId);
     if (!sc || !lc) continue;
     if (BOARD_TYPES.has(sc.type)) {
-      groundNodes.push(nodeOf(lc, "GND"));
-      supply5Nodes.push(nodeOf(lc, "5V"));
-    } else if (sc.type === "breadboard") {
-      groundNodes.push(...terminalNodes(lc, "-1"));
-      supply5Nodes.push(...terminalNodes(lc, "+1"));
+      sourceGroundNodes.push(nodeOf(lc, "GND"));
+      sourceSupplyNodes.push(nodeOf(lc, "5V"));
     } else if (sc.type === "battery" || sc.type === "aa_battery_pack"
-      || sc.type === "nine_volt_battery" || sc.type === "solar_panel") {
-      groundNodes.push(nodeOf(lc, "-"));
+      || sc.type === "nine_volt_battery" || sc.type === "solar_panel"
+      || sc.type === "lipo_battery_37v") {
+      sourceGroundNodes.push(nodeOf(lc, "-"));
+      sourceSupplyNodes.push(nodeOf(lc, "+"));
     }
   }
   const isGroundPin = (type: CompType, pin: string) =>
-    pinClass(type, pin) === "GND" || pinClass(type, pin) === "-rail";
+    pinClass(type, pin) === "GND" || pinClass(type, pin) === "-rail" || pin === "-";
   const isSupply5Pin = (type: CompType, pin: string) =>
-    pinClass(type, pin) === "5V" || pinClass(type, pin) === "+rail";
-  const terminalNodesFull = (c: Comp, pin: string): string[] => {
-    const base = terminalNodes(c, pin);
-    if (isGroundPin(c.type, pin)) return [...base, ...groundNodes];
-    if (isSupply5Pin(c.type, pin)) return [...base, ...supply5Nodes];
-    return base;
+    pinClass(type, pin) === "5V" || pinClass(type, pin) === "+rail"
+    || pin === "VCC" || pin === "3V3" || pin === "+";
+  const isSourceComp = (c: Comp) => BOARD_TYPES.has(c.type) || c.type === "breadboard"
+    || c.type === "battery" || c.type === "aa_battery_pack"
+    || c.type === "nine_volt_battery" || c.type === "solar_panel"
+    || c.type === "lipo_battery_37v";
+  const reachesAny = (nodes: string[], targets: string[]): boolean =>
+    nodes.some((n) => { const net = reach(n); return targets.some((t) => net.has(t)); });
+  const wireStepConnected = (
+    w: NonNullable<MentorStep["wire"]>,
+    fromLive: Comp, toLive: Comp,
+  ): boolean => {
+    const fromNodes = terminalNodes(fromLive, w.fromPin);
+    const toNodes = terminalNodes(toLive, w.toPin);
+    if (reachesAny(fromNodes, toNodes)) return true;
+    const solFrom = solById.get(w.fromComp), solTo = solById.get(w.toComp);
+    if (!solFrom || !solTo) return false;
+    // Module pin wired to an equivalent source instead of the rail.
+    if (isGroundPin(solFrom.type, w.fromPin) && isGroundPin(solTo.type, w.toPin)) {
+      if (!isSourceComp(solFrom) && reachesAny(fromNodes, sourceGroundNodes)) return true;
+      if (!isSourceComp(solTo) && reachesAny(toNodes, sourceGroundNodes)) return true;
+    }
+    if (isSupply5Pin(solFrom.type, w.fromPin) && isSupply5Pin(solTo.type, w.toPin)
+      && w.fromPin !== "3V3" && w.toPin !== "3V3") {
+      if (!isSourceComp(solFrom) && reachesAny(fromNodes, sourceSupplyNodes)) return true;
+      if (!isSourceComp(solTo) && reachesAny(toNodes, sourceSupplyNodes)) return true;
+    }
+    return false;
   };
+
+  // Wrong-variant instances: unassigned same-type parts standing in
+  // for a missing exact part. Named, never called "fine", and their
+  // correctly-placed wires are not "extra wires to remove".
+  const unassignedLive = live.components.filter((c) => !assignedLive.has(c.id));
+  const wrongVariantBySol = new Map<string, Comp>();
+  for (const sc of sol.components) {
+    if (assign.has(sc.id)) continue;
+    const wrong = unassignedLive.find((lc) => lc.type === sc.type
+      && ![...wrongVariantBySol.values()].some((v) => v.id === lc.id));
+    if (wrong) wrongVariantBySol.set(sc.id, wrong);
+  }
+  const wrongVariants = [...wrongVariantBySol.entries()].map(([solId, lc]) => {
+    const sc = solById.get(solId) as Comp;
+    return `Wrong variant: you placed ${exactPartName(lc)}, this project needs ${exactPartName(sc)} — tap that part and change its variant to ${exactPartName(sc)} (your wires stay), or remove it and place ${exactPartName(sc)}`;
+  });
 
   const wires: WireVerdict[] = wireSteps.map((step) => {
     const w = step.wire as NonNullable<MentorStep["wire"]>;
@@ -758,14 +821,21 @@ export function diffBench(plan: MentorPlan, live: Project): BenchDiff {
     const fromLive = liveById.get(assign.get(w.fromComp) ?? "");
     const toLive = liveById.get(assign.get(w.toComp) ?? "");
     if (!fromLive || !toLive) {
-      const missing = !fromLive ? exactPartName(solFrom) : exactPartName(solTo);
-      return { stepId: step.id, status: "missing", detail: `${label} — place ${missing} first.` };
+      const missingSol = !fromLive ? solFrom : solTo;
+      const wrong = wrongVariantBySol.get(missingSol.id);
+      return {
+        stepId: step.id, status: "missing",
+        detail: wrong
+          ? `${label} — wrong variant placed: ${exactPartName(wrong)} is on the bench, this wire needs ${exactPartName(missingSol)}. Change that part's variant (wires stay) — do not remove its wires.`
+          : `${label} — place ${exactPartName(missingSol)} first.`,
+      };
     }
-    if (wireConnected(assign, w, terminalNodesFull)) {
+    if (wireStepConnected(w, fromLive, toLive)) {
       return { stepId: step.id, status: "correct", detail: `${label} ✓ connected.` };
     }
     // Wrong-pin: a wire touches THIS assigned instance but lands on
-    // a wrong pin while its other end is the assigned partner.
+    // a wrong pin while its other end is the assigned partner, or
+    // joins the same two parts on any pins (both ends wrong).
     for (const lw of live.wires) {
       const ends = [lw.from, lw.to];
       for (const end of ends) {
@@ -783,6 +853,18 @@ export function diffBench(plan: MentorPlan, live: Project): BenchDiff {
           return {
             stepId: step.id, status: "wrong-pin",
             detail: `${exactPartName(solTo)} should use pin ${w.toPin}, yours is on ${end.pin} — move that wire end to ${w.toPin}.`,
+          };
+        }
+      }
+      const a = lw.from, b = lw.to;
+      if ((a.comp === fromLive.id && b.comp === toLive.id)
+        || (a.comp === toLive.id && b.comp === fromLive.id)) {
+        const fromPinLive = a.comp === fromLive.id ? a.pin : b.pin;
+        const toPinLive = a.comp === toLive.id ? a.pin : b.pin;
+        if (!pinEq(solFrom.type, fromPinLive, w.fromPin) || !pinEq(solTo.type, toPinLive, w.toPin)) {
+          return {
+            stepId: step.id, status: "wrong-pin",
+            detail: `${label} — your wire joins these parts on ${fromPinLive} → ${toPinLive}. Move it to ${w.fromPin} → ${w.toPin}.`,
           };
         }
       }
@@ -810,8 +892,10 @@ export function diffBench(plan: MentorPlan, live: Project): BenchDiff {
     if (!parent.has(b)) parent.set(b, b);
     parent.set(findRoot(a), findRoot(b));
   }
+  const aliasOfLive = new Map<string, string>();
+  for (const [solId, lc] of wrongVariantBySol) aliasOfLive.set(lc.id, solId);
   const endpointNet = (end: { comp: string; pin: string }): string | null => {
-    const solId = solOfLive.get(end.comp);
+    const solId = solOfLive.get(end.comp) ?? aliasOfLive.get(end.comp);
     if (!solId) return null;
     const key = termKey(solId, end.pin);
     return parent.has(key) ? findRoot(key) : null;
@@ -886,7 +970,7 @@ export function diffBench(plan: MentorPlan, live: Project): BenchDiff {
   const codeMatches = norm(live.code) === norm(sol.code);
 
   return {
-    placed, missingParts, extraParts, wires,
+    placed, missingParts, extraParts, wrongVariants, wires,
     wiresCorrect: wires.filter((w) => w.status === "correct").length,
     wiresTotal: wires.length,
     extraWires,
@@ -910,7 +994,7 @@ export function stepVerdict(
       // prediction (or the explicit read-ack when a teacher turned
       // predictions off). Tapping Next itself never finishes a step.
       return acked.has(step.id)
-        ? { status: "done", message: "Goal read, prediction saved. Parts next." }
+        ? { status: "done", message: "Goal read, prediction saved. Safety next." }
         : { status: "todo", message: "Read the goal and pick your prediction — Next unlocks only after that." };
     case "safety":
       return acked.has(step.id)
@@ -922,15 +1006,18 @@ export function stepVerdict(
       const need = diff.placed.reduce((s, p) => s + p.need, 0);
       return missing.length === 0
         ? { status: "done", message: `All ${plan.solution.components.length} parts are on your bench. Well collected.` }
-        : { status: "todo", message: `${have} of ${need} parts on your bench. Still to collect: ${missing.join(", ")}.` };
+        : { status: diff.wrongVariants.length ? "fix" : "todo", message: `${have} of ${need} parts on your bench. Still to collect: ${missing.join(", ")}.${diff.wrongVariants.length ? ` ${diff.wrongVariants.join(" ")}` : ""}` };
     }
     case "place": {
       const row = diff.placed.find((p) => step.solCompId && p.solIds.includes(step.solCompId))
         ?? diff.placed.find((p) => p.type === step.compType);
       if (!row) return { status: "todo", message: "Place this exact part from ＋ Parts." };
       const nth = step.solCompId ? row.solIds.indexOf(step.solCompId) + 1 : 1;
-      return row.have >= nth
-        ? { status: "done", message: `${row.name} placed (${row.have}/${row.need}).` }
+      if (row.have >= nth)
+        return { status: "done", message: `${row.name} placed (${row.have}/${row.need}).` };
+      const wrongHere = diff.wrongVariants.find((v) => v.includes(row.name));
+      return wrongHere
+        ? { status: "fix", message: wrongHere }
         : { status: "todo", message: `Place ${row.name} — exact variant, ${row.have}/${row.need} on the bench so far.` };
     }
     case "wire": {
@@ -943,13 +1030,16 @@ export function stepVerdict(
     case "check":
       return diff.checksClean && diff.wiresCorrect === diff.wiresTotal
           && diff.missingParts.length === 0 && diff.extraWires.length === 0
-        ? { status: "done", message: `Checks clean, all ${diff.wiresTotal} wires correct, no extra wires. Ready to Run.` }
+          && !diff.codeError
+        ? { status: "done", message: `Checks clean, all ${diff.wiresTotal} wires correct, no extra wires${plan.item.kind === "nocode" ? "" : ", ready code compiles"}. Ready to Run.` }
         : {
-            status: diff.problems.length || diff.extraWires.length ? "fix" : "todo",
+            status: diff.problems.length || diff.extraWires.length || diff.codeError || diff.wrongVariants.length ? "fix" : "todo",
             message: [
-              diff.missingParts.length ? `Missing parts: ${diff.missingParts.join(", ")}` : "",
+              diff.wrongVariants.length ? diff.wrongVariants.join(" ") : "",
+              diff.missingParts.length && !diff.wrongVariants.length ? `Missing parts: ${diff.missingParts.join(", ")}` : "",
               diff.wiresCorrect < diff.wiresTotal ? `Wires ${diff.wiresCorrect}/${diff.wiresTotal} correct` : "",
               diff.extraWires.length ? `Extra wire${diff.extraWires.length > 1 ? "s" : ""} to remove: ${diff.extraWires.join("; ")}` : "",
+              diff.codeError ? `Code problem — not ready to Run: ${diff.codeError} Fix that line, or tap Restore ready code.` : "",
               diff.problems.length ? `${diff.problems.length} Checks problem(s): ${diff.problems[0]?.text ?? ""}` : "",
             ].filter(Boolean).join(" · "),
           };
@@ -965,7 +1055,8 @@ export function stepVerdict(
       // finishes — that mismatch is the lesson. "Nothing
       // happened" on a broken build never unlocks Next.
       const buildOk = diff.checksClean && diff.wiresCorrect === diff.wiresTotal
-        && diff.missingParts.length === 0 && diff.extraWires.length === 0;
+        && diff.missingParts.length === 0 && diff.extraWires.length === 0
+        && !diff.codeError;
       const ran = run.ranFresh || run.running;
       if (acked.has(step.id) && ran && buildOk)
         return { status: "done", message: "Observed and compared with your prediction — and the build really works ✓." };
@@ -982,7 +1073,8 @@ export function stepVerdict(
     }
     case "test": {
       const buildOk = diff.checksClean && diff.wiresCorrect === diff.wiresTotal
-        && diff.missingParts.length === 0 && diff.extraWires.length === 0;
+        && diff.missingParts.length === 0 && diff.extraWires.length === 0
+        && !diff.codeError;
       const ran = run.ranFresh || run.running;
       if (acked.has(step.id) && ran && buildOk)
         return { status: "done", message: "Tested both states — rest, triggered, back to rest ✓." };
@@ -1012,29 +1104,58 @@ export interface Coached { title: string; cause: string; fix: string; raw: strin
 export function coachCheck(check: Check): Coached {
   const t = check.text;
   const raw = t;
-  if (/short/i.test(t)) return { title: "Short circuit — power touching ground", cause: "5V and GND are connected directly. A real board would heat up and could be damaged, so Run is blocked.", fix: "Find the wire joining + rail to − rail (or 5V to GND) and remove it. Power and ground must only meet through a part.", raw };
-  if (/5V.*GPIO|GPIO.*5V|3\.3V/i.test(t)) return { title: "5V into a Pi GPIO — danger", cause: "Raspberry Pi GPIO pins accept 3.3V only. 5V can permanently damage a real Pi.", fix: "Move that wire to a 3.3V source or a GPIO-to-GPIO signal. Pi has no analog input either.", raw };
-  if (/UNKNOWN|not connected|disconnected|no echo/i.test(t)) return { title: "Sensor not connected — UNKNOWN", cause: "The board cannot hear this sensor, so its reading is UNKNOWN. We never invent a number.", fix: "Wire VCC→5V (or 3.3V), GND→GND, signal→the pin named in your code. Then press Run again.", raw };
-  if (/SDA|SCL|I2C/i.test(t)) return { title: "I2C wires (SDA/SCL)", cause: "I2C displays need SDA (data) and SCL (clock) the right way round, plus power.", fix: "Uno SDA→A4/SCL→A5, ESP32 SDA→GPIO21/SCL→GPIO22, Pi SDA→GPIO2/SCL→GPIO3, plus VCC and GND. Swapped SDA/SCL = blank display.", raw };
-  if (/TX|RX/i.test(t)) return { title: "Serial TX/RX crossed?", cause: "TX (talk) must go to RX (listen) and RX to TX — like two people facing each other.", fix: "Module TX → board RX pin in code; module RX → board TX pin. Plus VCC and GND.", raw };
-  if (/resistor/i.test(t) && /LED/i.test(t)) return { title: "LED needs its resistor", cause: "An LED without a 220Ω resistor takes too much current and can burn out.", fix: "Wire signal pin → 220Ω resistor → LED + leg; LED − leg → GND.", raw };
-  if (/polarity|reversed|anode|cathode/i.test(t)) return { title: "Polarity — part is backwards", cause: "This part only works one way round (+ and − matter).", fix: "Swap its two legs: + to signal/power through its resistor, − to GND.", raw };
-  if (/capacity|too much current|overload|mA/i.test(t)) return { title: "Too much load for one pin", cause: "Motors, pumps and many LEDs draw more current than a board pin can safely give.", fix: "Use a driver/transistor and a separate supply for the load; the pin only sends the signal. Teacher checks real builds.", raw };
-  if (/VCC|power|5V|3V3/i.test(t)) return { title: "Power wire missing", cause: "This part has signal but no power, so it stays OFF even when code says ON.", fix: "Wire its VCC pin to the + rail (5V) — or 3V3 if the part says 3.3V only.", raw };
-  if (/GND|ground/i.test(t)) return { title: "Ground wire missing", cause: "Electricity needs a return path. Without GND the circuit is open and nothing flows.", fix: "Wire its GND pin to the − rail, and the − rail to board GND.", raw };
-  if (/pin/i.test(t)) return { title: "Wrong pin", cause: "The wire and the code disagree about which pin this part uses.", fix: "Move the wire to exactly the pin Mentor named for this part — the ready code already uses that pin — then re-check.", raw };
-  return { title: "Checks found a problem", cause: t, fix: "Tap the problem to locate the part, fix that one wire, then Check my build again.", raw };
+  // Ordered specific-before-generic, word boundaries everywhere
+  // (lane03/05/08/09/10/13/15: /short/ matched "shorter", /mA/
+  // matched "matching"/"damage", any "3.3V" coached as Pi danger,
+  // UNKNOWN beat SDA/SCL). The raw Checks text is the exact
+  // guidance and is always shown to students beside this coach.
+  if (/OUTPUT CONFLICT/i.test(t)) return { title: "Two outputs are joined — they will fight", cause: "Two output pins are wired to the same wire. If one drives HIGH and the other LOW, they fight and can damage pins. One pin, one job.", fix: "Remove the wire joining the two outputs, or move one end to a free pin. Never join two outputs with a plain wire.", raw };
+  if (/PARALLEL SUPPLIES/i.test(t)) return { title: "Two power supplies joined + to +", cause: "Two supplies wired + to + (or + to 5V) fight each other — never connect supplies in parallel like this.", fix: "Remove one supply wire. Power the circuit from ONE supply; join only the grounds (common GND).", raw };
+  if (/OVERVOLTAGE|over-voltage/i.test(t)) return { title: "Voltage too high for this pin", cause: "This pin is being fed more volts than it can take. A real board/part can be damaged.", fix: "Remove that wire. Feed the pin only its rated voltage — use a divider or regulator named in the exact Checks text below.", raw };
+  if (/SHORT CIRCUIT|\bshort(?:ed)?\b.*\b(?:5V|GND|rail|battery|supply)\b/i.test(t)) return { title: "Short circuit — power touching ground", cause: "Power and ground are connected with no part in between. A real board/battery would heat up and could be damaged, so Run is blocked.", fix: "Remove one wire on the exact path named below. Power and ground must only meet through a part (LED + resistor, motor driver, sensor).", raw };
+  if (/(?:5V|five volts).*(?:into|to).*(?:GPIO|ESP32|Pi\b)|GPIO.*(?:5V|over)/i.test(t) && /GPIO|ESP32|Raspberry|\bPi\b/i.test(t))
+    return { title: "5V into a 3.3V GPIO — danger", cause: "Raspberry Pi / ESP32 GPIO pins accept 3.3V only. 5V can permanently damage a real board.", fix: "Move that signal through a 1k/2k divider or level shifter, or power the part from 3.3V. Pi also has no analog input — use an ADC module.", raw };
+  if (/SDA|SCL|I2C/i.test(t) && /swap|wrong|wired to|not wired|missing|blank/i.test(t))
+    return { title: "I2C wires (SDA/SCL)", cause: "I2C parts need SDA (data) and SCL (clock) the right way round, on the board's I2C pins, plus power and ground.", fix: "Uno SDA→A4/SCL→A5, ESP32 SDA→GPIO21/SCL→GPIO22, Pi SDA→GPIO2/SCL→GPIO3, plus VCC and GND. Swapped SDA/SCL = blank display / UNKNOWN reading.", raw };
+  if (/\bTX\b|\bRX\b|TXD|RXD/.test(t) && /swap|cross|wrong|not wired|missing/i.test(t))
+    return { title: "Serial TX/RX crossed?", cause: "TX (talk) must go to RX (listen) and RX to TX — like two people facing each other.", fix: "Module TX → board RX pin in the ready code; module RX → board TX pin. Plus VCC and GND.", raw };
+  if (/REVERSED|reversed|backwards|polarity|common anode|common cathode/i.test(t))
+    return { title: "Polarity — part is backwards", cause: "This part only works one way round (+ and − matter).", fix: "Swap its two legs: + to signal/power through its resistor, − to GND. For RGB/common parts, follow the exact common-pin text below.", raw };
+  if (/without a resistor|no series resistor|resistor.*too small|LED.*burn/i.test(t))
+    return { title: "LED needs its resistor", cause: "An LED without the exact series resistor takes too much current and can burn out.", fix: "Wire signal pin → exact resistor from Get these parts → LED + leg; LED − leg → GND.", raw };
+  if (/float/i.test(t))
+    return { title: "Floating input — no defined level", cause: "When the button/switch is released this input pin connects to nothing, so it wanders between HIGH and LOW.", fix: "Use the ready code's INPUT_PULLUP with the button to GND, or add the exact pull-up/pull-down resistor named below.", raw };
+  if (/VCC is wired to GND|power.*wired to GND|VCC.*wrong/i.test(t))
+    return { title: "Power wire on the wrong rail", cause: "VCC is wired to GND (or GND to power) — remove that wrong wire first; it can short the supply.", fix: "Remove the wrong wire, then wire VCC to the + rail (or 3.3V if the part says 3.3V only) and GND to the − rail.", raw };
+  if (/GND is wired to a power|ground.*power pin/i.test(t))
+    return { title: "Ground wire on a power pin", cause: "GND is wired to a power pin instead of ground — remove that wrong wire first.", fix: "Move GND to the − rail / board GND, and check VCC goes to + (or 3.3V).", raw };
+  if (/\bVCC\b.*not wired|power.*missing|not powered|unpowered/i.test(t))
+    return { title: "Power wire missing", cause: "This part has signal but no power, so it stays OFF even when code says ON.", fix: "Wire its VCC pin to the + rail (5V) — or 3.3V only if the exact part says 3.3V. Check the exact text below for which.", raw };
+  if (/\bGND\b.*not wired|ground.*missing|no ground|missing ground/i.test(t))
+    return { title: "Ground wire missing", cause: "Electricity needs a return path. Without GND the circuit is open and nothing flows.", fix: "Wire its GND pin to the − rail, and the − rail to board GND (common ground).", raw };
+  if (/too much current|overload|capacity|\b\d+\s*mA\b|heavy load|direct.*pin.*motor|motor.*direct/i.test(t))
+    return { title: "Too much load for one pin", cause: "Motors, pumps and many LEDs draw more current than a board pin can safely give.", fix: "Use a driver/transistor and a separate supply for the load; the pin only sends the signal. Teacher checks real builds.", raw };
+  if (/not wired|disconnected|UNKNOWN|no echo|not connected/i.test(t))
+    return { title: "Not connected yet — UNKNOWN", cause: "The board cannot hear this part, so its reading is UNKNOWN. We never invent a number.", fix: "Wire the exact pin named below: power first, ground second, signal third — to the pin Mentor named. Then press Run again.", raw };
+  if (/\bpin\b/i.test(t))
+    return { title: "Wrong pin", cause: "The wire and the ready code disagree about which pin this part uses.", fix: "Move the wire to exactly the pin Mentor named for this part — the ready code already uses that pin — then re-check.", raw };
+  return { title: "Checks found a problem", cause: t, fix: "Fix the exact wire named below, one thing at a time, then Check my build again.", raw };
 }
 
 export function coachCodeError(err: string, isPi: boolean): Coached {
   const raw = err;
-  if (/setup|loop/i.test(err) && !isPi) return { title: "Sketch needs setup() and loop()", cause: "Every Arduino sketch needs setup() (runs once) and loop() (runs forever). One is missing or misspelled.", fix: "Check the exact spelling: void setup() { } and void loop() { } — capital letters matter.", raw };
-  if (/;|semicolon/i.test(err)) return { title: "Missing semicolon ;", cause: "Most Arduino lines must end with a semicolon — it is the full stop of code.", fix: "Look at the line named in the error and the line above it; add ; at the end.", raw };
-  if (/brace|}|{/i.test(err)) return { title: "Curly braces do not match", cause: "Every { needs a matching }. One is missing or extra.", fix: "Count braces in setup() and loop() separately — each function opens and closes its own pair.", raw };
-  if (/not declared|undeclared|NameError/i.test(err)) return { title: "Name not defined", cause: "The code uses a name that was never created — often a spelling difference (ledPin vs ledpin).", fix: "Compare the spelling with where you defined it. Computers are picky: capitals count.", raw };
+  // Specific causes first (lane16 B1: /setup|loop/ and /;/ matched
+  // the checker's own explanation and coached the wrong fix).
+  if (/never set as an output|pinMode\([^)]*OUTPUT/i.test(err)) return { title: "Pin never set as OUTPUT", cause: "The code writes to a pin that was never set as an output, so the part stays OFF.", fix: "Add pinMode(pin, OUTPUT) in setup() for the exact pin named below — or tap Restore ready code.", raw };
+  if (/analogRead|analog pin|not an analog/i.test(err)) return { title: "Analog pin problem", cause: "analogRead only works on analog pins (A0–A5 on Uno). Pi has no analog input at all.", fix: "Use the exact analog pin Mentor named, or Restore ready code.", raw };
+  if (/delay.*negative|negative.*delay|sleep.*negative/i.test(err)) return { title: "Delay cannot be negative", cause: "delay()/sleep() needs 0 or more milliseconds/seconds.", fix: "Change the number to a positive wait, or Restore ready code.", raw };
+  if (/needs both setup|setup\(\) is missing|loop\(\) is missing|missing.*setup\(\)|missing.*loop\(\)/i.test(err) && !isPi) return { title: "Sketch needs setup() and loop()", cause: "Every Arduino sketch needs setup() (runs once) and loop() (runs forever). One is missing or misspelled.", fix: "Check the exact spelling: void setup() { } and void loop() { } — capital letters matter.", raw };
+  if (/expected ";|missing semicolon|semicolon/i.test(err)) return { title: "Missing semicolon ;", cause: "Most Arduino lines must end with a semicolon — it is the full stop of code.", fix: "Look at the line named in the error and the line above it; add ; at the end.", raw };
+  if (/expected "}|brace|unmatched.*}|missing.*}/i.test(err)) return { title: "Curly braces do not match", cause: "Every { needs a matching }. One is missing or extra.", fix: "Count braces in setup() and loop() separately — each function opens and closes its own pair.", raw };
+  if (/not declared|undeclared|NameError|is not defined/i.test(err)) return { title: "Name not defined", cause: "The code uses a name that was never created — often a spelling difference (ledPin vs ledpin).", fix: "Compare the spelling with where you defined it. Computers are picky: capitals count.", raw };
   if (/indent/i.test(err)) return { title: "Python indentation", cause: "Python uses spaces to group lines. Lines inside while/if must line up.", fix: "Use 4 spaces for each level, and keep lines in the same block aligned.", raw };
   if (/baud|Serial\.begin/i.test(err)) return { title: "Serial speed (baud)", cause: "Serial.begin(9600) sets the talking speed; the monitor must match.", fix: "Keep Serial.begin(9600) in setup() and read the Serial Monitor here.", raw };
-  return { title: isPi ? "Python problem" : "Code problem", cause: err, fix: "Fix the first named line, then Check my build again — one fix at a time.", raw };
+  return { title: isPi ? "Python problem" : "Code problem", cause: err, fix: "Fix the first named line, then Check my build again — one fix at a time. Restore ready code always brings the working code back.", raw };
 }
 
 export const coachStale = (): Coached => ({
@@ -1061,18 +1182,18 @@ export function ageBandFor(band: string): AgeBand {
 export function bandText(text: string, age: AgeBand): string {
   if (age !== "3-5") return text;
   return text
-    .replace(/circuit/gi, "build")
-    .replace(/component/gi, "part")
-    .replace(/observe/gi, "look")
-    .replace(/prediction/gi, "guess")
-    .replace(/predict/gi, "guess first")
-    .replace(/connect/gi, "join")
-    .replace(/decide/gi, "choose")
-    .replace(/actuator/gi, "action part")
+    .replace(/\bcircuit\b/gi, "build")
+    .replace(/\bcomponent\b/gi, "part")
+    .replace(/\bobserve\b/gi, "look")
+    .replace(/\bprediction\b/gi, "guess")
+    .replace(/\bpredict\b/gi, "guess first")
+    .replace(/\bconnect\b/gi, "join")
+    .replace(/\bdecide\b/gi, "choose")
+    .replace(/\bactuator\b/gi, "action part")
     .replace(/simulated model/gi, "practice model")
     .replace(/virtual parts and sliders teach the logic safely/gi, "practice parts and sliders keep it safe")
-    .replace(/Collect/g, "Get")
-    .replace(/collect/g, "get");
+    .replace(/\bCollect\b/g, "Get")
+    .replace(/\bcollect\b/g, "get");
 }
 
 /** Std-3 simple mode: one action, short sentences (<=12 words each),
@@ -1082,19 +1203,51 @@ export function simpleStepText(step: MentorStep): { icon: string; lines: string[
     goal: "🎯", safety: "🦺", parts: "🧺", place: "👆", wire: "🔌",
     check: "✅", run: "▶️", observe: "👀", test: "🧪", try: "✨", troubleshoot: "🛠️",
   };
-  const short = (t: string) => t.split(/(?<=[.!?])\s+/).map((sent) => {
-    const words = sent.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
-    return words.length <= 12 ? sent.trim() : words.slice(0, 12).join(" ") + "…";
-  }).filter(Boolean).slice(0, 3);
   const lead: Record<Phase, string> = {
     goal: "Look at the goal.", safety: "Be safe first.", parts: "Get these parts.", place: "Put one part down.",
     wire: "Join one wire.", check: "Check your build.",
     run: "Press Run now.", observe: "Look. What happened?", test: "Test both ways.", try: "Try one change.",
     troubleshoot: "Do not worry. Fix one thing.",
   };
+  // Wire steps: build from the structured endpoints in the title
+  // ("Wire 3/8: A pin → B pin") and NEVER truncate the destination
+  // pin away (lane05/15 P0: 4,285 steps lost it). Shorten part
+  // names, keep both pins, split across lines if needed.
+  if (step.phase === "wire" && step.wire) {
+    const m = /^Wire (\d+)\/(\d+): (.+) → (.+)$/.exec(step.title);
+    const shortName = (t: string) => {
+      // Title end is "<exact part name> <pin>": keep the pin token,
+      // shorten only the name (variant suffix after · is dropped).
+      const pin = t.trim().split(/\s+/).pop() ?? "";
+      const name = t.trim().slice(0, t.trim().length - pin.length)
+        .replace(/ · [^·]*$/g, "")
+        .replace(/\s*\([^)]*\)\s*/g, " ")
+        .replace(/Arduino Uno R3 Board/g, "Arduino")
+        .replace(/Raspberry Pi \d( Model B)?/g, "Pi")
+        .replace(/\s+/g, " ").trim();
+      return `${name} pin ${pin}`;
+    };
+    if (m) {
+      const from = shortName(m[3] ?? ""), to = shortName(m[4] ?? "");
+      return {
+        icon: icons.wire,
+        lines: [
+          `Wire ${m[1]} of ${m[2]}. Join one wire.`,
+          `From ${from}.`,
+          `To ${to}.`,
+          `${wireColorName(step.wire.color)} wire. Check both pins.`,
+        ],
+      };
+    }
+  }
+  const short = (t: string) => t.split(/(?<=[.!?])\s+/).map((sent) => {
+    const words = sent.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+    return words.length <= 12 ? sent.trim() : words.slice(0, 12).join(" ") + "…";
+  }).filter(Boolean).slice(0, 3);
   const titleLines = short(bandText(step.title, "3-5"))
-    // No echo: "Get these parts. Get 6 parts" confused small children.
-    .filter((l) => !/^(get|collect) \d+ parts\.?$/i.test(l.trim()));
+    .filter((l) => !/^(get|collect) \d+ parts\.?$/i.test(l.trim()))
+    .filter((l) => l.trim().toLowerCase().replace(/[.!?]+$/, "")
+      !== lead[step.phase].toLowerCase().replace(/[.!?]+$/, ""));
   return { icon: icons[step.phase], lines: [lead[step.phase], ...titleLines] };
 }
 

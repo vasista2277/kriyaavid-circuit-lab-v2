@@ -39,6 +39,7 @@ ULTRASONIC_TYPES,
 uid,
 ultrasonicPulseUs, pulseInValue,
 validateProject,
+PI_TYPES,
 isNoCodeProject,
 noCodeStateLine,
 type Check,
@@ -64,7 +65,7 @@ numericVariantHelp, parseCustomVariant, partMatchesExact, partMatchesSearch, til
 type CommonPartPreset,
 } from "./partCatalog";
 import { signatureOf } from "./sensorSignature";
-import { searchMatches } from "./searchText";
+import { searchMatches, searchRank } from "./searchText";
 import { circuitBBox, clampViewToBBox, fitView, framedInside, panToFrame } from "./fitFraming";
 import {
 autoTidyOnLoad, freeSpotForNewPart, nearestFreeSpot, overlapPairs,
@@ -91,7 +92,7 @@ import { runMistakeLab, type MistakeLabReport } from "./mistakeLab";
 import { runRecheck318, type RecheckReport } from "./recheckLab";
 import { runNewBugHunt, type NewBugReport } from "./newBugHunt";
 import { BUG2000_HUNT_LEDGER, runBugLab2000, type Bug2000CancelToken, type Bug2000Report } from "./bugLab2000";
-import { describeChange, simSignature, validateImported } from "./projectIo";
+import { describeChange, mergeSavedMaps, simSignature, validateImported, validateImportedWithReport } from "./projectIo";
 import { codeLineForSerial, explainLine, translateError } from "./codeExplain";
 import { runScrollTruth240, type ScrollTruthReport } from "./scrollTruthLab";
 import { runLayoutLab1000, type LayoutLabReport } from "./layoutLab";
@@ -106,6 +107,7 @@ import { BoardLabels, benchMeetFit, labelDragTransform } from "./BoardLabels";
 import { runDragZoom25, type DragZoomReport } from "./dragZoomLab";
 import { runDeep318, type DeepReport } from "./deepLab";
 import { runLessonsQa, type QaReport } from "./lessonsQa";
+import { runFaultLab, type FaultLabReport } from "./faultLab";
 import {
 codeMismatchWarnings, isDragDistance, moveGroup, pinchScale,
 moveWireEndpoint, seatedOnBreadboard,
@@ -247,8 +249,7 @@ const FOOTER_INFO: Record<string, string> = {
   "CBSE Lab Requirements": "CBSE schools planning skill labs should plan space, power, storage, safety, timetable slots and a trained teacher for Std 3–12 hands-on work. KRIYAAVID helps schools plan composite skill labs, toolkits and curriculum. This is general guidance, not an affiliation claim. Write to kriyaavid@gmail.com.",
   "Composite Lab in Karnataka": "Schools in Karnataka, including Bengaluru, can set up a composite skill lab for Std 3–12 with robotics, AI, IoT and cybersecurity toolkits, curriculum and trained teachers. Office: Bengaluru, Karnataka, India. Contact kriyaavid@gmail.com. Contact for price.",
   "Bengaluru Schools": "Bengaluru schools (CBSE, ICSE and State Board) can bring KRIYAAVID composite skill labs, STEM toolkits, curriculum and trained teachers to Std 3–12 classrooms. Write to kriyaavid@gmail.com with your school and classes. Contact for price.",
-  "ATL Tinkering Lab": "Guide: schools comparing tinkering-lab models should check curriculum, teacher training, maintenance, safety and weekly timetable use for Std 3–12. KRIYAAVID offers composite skill labs with toolkits, curriculum and trained teachers. This guide makes no affiliation claim. Contact kriyaavid@gmail.com.",
-  "All guides": "Guides: Composite Skill Lab, CBSE Lab Requirements, Composite Lab in Karnataka, Bengaluru Schools and ATL Tinkering Lab. Tap any guide in the footer to read it, or write to kriyaavid@gmail.com for help choosing.",
+  "All guides": "Guides: Composite Skill Lab, CBSE Lab Requirements, Composite Lab in Karnataka and Bengaluru Schools. Tap any guide in the footer to read it, or write to kriyaavid@gmail.com for help choosing.",
 };
 const FOOTER_SOCIALS: Array<[string, string]> = [
   ["Instagram @kriyaavid", "https://www.instagram.com/kriyaavid/"],
@@ -287,7 +288,7 @@ function LabFooter({ onProjects }: { onProjects: () => void }) {
     return () => document.removeEventListener("keydown", onKey);
   }, [open ]);
   const explore = ["Proposal & Compliance", "Teacher Training", "About KRIYAAVID", "FAQ", "Contact", "Privacy & Terms"];
-  const guides = ["Composite Skill Lab", "CBSE Lab Requirements", "Composite Lab in Karnataka", "Bengaluru Schools", "ATL Tinkering Lab", "All guides"];
+  const guides = ["Composite Skill Lab", "CBSE Lab Requirements", "Composite Lab in Karnataka", "Bengaluru Schools", "All guides"];
   const linkCls = "flex min-h-11 items-center py-0.5 text-left text-sm font-semibold text-[#fffff0] underline-offset-2 hover:underline";
   const pick = (title: string) => { setOpen(false); setInfo(title); };
   return (
@@ -372,6 +373,15 @@ const BENCH_KEY = "kriyaavid-circuit-bench-v1";
 /** Snapshot of the bench taken before opening any catalogue/saved
  *  project, so opening something never destroys the student's work. */
 const SNAPSHOT_KEY = "kriyaavid-circuit-snapshot-v1";
+/** Corrupt-but-present storage is quarantined before any overwrite
+ *  (lane18 B6): opening the app must never destroy a recoverable
+ *  save. One copy per key, refreshed only when the blob changes. */
+function quarantineCorrupt(key: string, raw: string): void {
+  try {
+    const qKey = `${key}-corrupt-backup`;
+    if (safeGet(qKey) !== raw) safeSet(qKey, raw);
+  } catch { /* quarantine is best-effort, never a boot blocker */ }
+}
 
 /** Search aliases so common names find the right part (LCD1602, SG90…). */
 const PART_ALIASES: Partial<Record<CompType, string>> = {
@@ -591,12 +601,15 @@ function resistorBands(ohms: number): string[] {
 
 interface SavedMap { [name: string]: Project }
 function loadSaved(): SavedMap {
+  const raw = safeGet(LS_KEY);
   try {
     probeStorage();
-    const raw = safeGet(LS_KEY);
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      quarantineCorrupt(LS_KEY, raw);
+      return {};
+    }
     // Validate every saved entry like an import: a corrupt-but-valid
     // JSON save must never crash the bench on load.
     // Null-prototype map + reserved-key skip: a saved/imported
@@ -608,8 +621,34 @@ function loadSaved(): SavedMap {
       if (clean) out[name.slice(0, 120)] = clean;
     }
     return out;
-  } catch { /* corrupted local save — start empty */ }
+  } catch {
+    // Corrupted local save: quarantine the raw blob, start empty.
+    if (raw) quarantineCorrupt(LS_KEY, raw);
+  }
   return {};
+}
+
+/** Parse a saved-projects blob from another tab, same validation
+ *  as loadSaved. Returns null when the blob is not a saved map. */
+function parseSavedRaw(raw: string | null): SavedMap | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const out: SavedMap = Object.create(null) as SavedMap;
+    for (const [name, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (name === "__proto__" || name === "constructor" || name === "prototype") continue;
+      const clean = validateImported(value);
+      if (clean) out[name.slice(0, 120)] = clean;
+    }
+    return out;
+  } catch { return null; }
+}
+function tombstoneNames(): string[] {
+  try {
+    const tomb = JSON.parse(safeGet("kriyaavid-deleted") ?? "[]") as unknown;
+    return Array.isArray(tomb) ? tomb.filter((x): x is string => typeof x === "string") : [];
+  } catch { return []; }
 }
 
 /** Clean empty bench a new student starts from — build your own. */
@@ -636,8 +675,8 @@ void loop() {
  *  one exists (never silently wipe it); otherwise a clean empty
  *  bench ready to build — never a preloaded lesson. */
 function loadInitialBench(): { project: Project; restored: boolean } {
+  const raw = safeGet(BENCH_KEY);
   try {
-    const raw = safeGet(BENCH_KEY);
     if (raw) {
       const clean = validateImported(JSON.parse(raw) as unknown);
       if (clean) {
@@ -647,8 +686,12 @@ function loadInitialBench(): { project: Project; restored: boolean } {
         if (meaningful) return { project: clean, restored: true };
         return { project: clean, restored: false };
       }
+      quarantineCorrupt(BENCH_KEY, raw);
     }
-  } catch { /* corrupted autosave — start empty, named saves untouched */ }
+  } catch {
+    // Corrupted autosave: quarantine, start empty, saves untouched.
+    if (raw) quarantineCorrupt(BENCH_KEY, raw);
+  }
   return { project: emptyBenchProject(), restored: false };
 }
 
@@ -1231,6 +1274,7 @@ export function App() {
   const [newBugReport, setNewBugReport] = useState<NewBugReport | null>(null);
   const [newBugProgress, setNewBugProgress] = useState<{ done: number; total: number } | null>(null);
   const [bug2000Report, setBug2000Report] = useState<Bug2000Report | null>(null);
+  const [faultReport, setFaultReport] = useState<FaultLabReport | null>(null);
   const [bug2000Progress, setBug2000Progress] = useState<{ pass: "A" | "B"; done: number; total: number } | null>(null);
   const bug2000TokenRef = useRef<Bug2000CancelToken | null>(null);
   const recheckTokenRef = useRef<{ cancelled: boolean } | null>(null);
@@ -2071,6 +2115,31 @@ export function App() {
       document.removeEventListener("visibilitychange", onVis);
     };
   }, [teacherMode]);
+  // Two tabs (lane18 B6): merge saved projects from the other tab
+  // instead of last-writer-erases; a bench changed in another tab
+  // is announced, never silently swapped under this student.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === LS_KEY) {
+        const incoming = parseSavedRaw(e.newValue);
+        if (!incoming) return;
+        const merged = mergeSavedMaps(savedRef.current, incoming, tombstoneNames());
+        setSaved(merged);
+        // Heal storage if the other tab's stale write dropped a
+        // project this tab still has (write back only on change,
+        // so the two tabs converge instead of ping-ponging).
+        if (JSON.stringify(merged) !== JSON.stringify(incoming)) {
+          safeSet(LS_KEY, JSON.stringify(merged));
+        }
+        setStatus("Saved projects updated from another tab — nothing was lost.");
+      } else if (e.key === BENCH_KEY && e.newValue
+        && e.newValue !== JSON.stringify(projectRef.current)) {
+        setStatus("Another tab changed the autosaved bench. Your bench here is untouched — reload this tab to see theirs, or keep building here.");
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
   useEffect(() => {
     if (teacherMode) return;
     const t = setTimeout(() => safeSet(VIEW_KEY, JSON.stringify(view)), 500);
@@ -2363,6 +2432,8 @@ export function App() {
         setPinValues((prev) => ({ ...prev, [`D${pin}`]: value ? 255 : 0 })),
       analogWrite: (pin, value) =>
         setPinValues((prev) => ({ ...prev, [`D${pin}`]: value })),
+      shiftOut: (dataPin, byte) =>
+        setPinValues((prev) => ({ ...prev, [`SHIFT${dataPin}`]: byte })),
       digitalRead: (pin) => {
         const pullup = pinModesRef.current.get(pin) === PIN_MODE.INPUT_PULLUP;
         const name = pin >= 14 && pin <= 21 ? `A${pin - 14}` : `D${pin}`;
@@ -3920,7 +3991,11 @@ export function App() {
 
   const compile = () => {
     const compileBoard = project.components.find((c) => BOARD_TYPES.has(c.type));
-    const err = checkSketch(project.code, compileBoard ? boardLayout(compileBoard.type)?.pwm : undefined);
+    // Pi Python is checked as Python, never as an Arduino sketch
+    // (lane16: Compile button checked Pi code as Arduino).
+    const err = compileBoard && PI_TYPES.has(compileBoard.type)
+      ? checkPiPython(project.code)
+      : checkSketch(project.code, compileBoard ? boardLayout(compileBoard.type)?.pwm : undefined);
     if (err) {
       setCompileMsg(`Compile error: ${err}`);
       setStatus(`Compile error: ${err}`);
@@ -3973,26 +4048,43 @@ export function App() {
   }, []);
 
   const saveProjectLocal = () => {
-    // Exactly-once: a rapid double-tap / Enter+Space cannot double-save.
-    if (saveBusyRef.current) return;
-    saveBusyRef.current = true;
-    setSaveBusy(true);
+    // Validate BEFORE taking the busy lock (lane18 P0: empty-name
+    // first Save deadlocked Save for the whole session).
     const typedName = saveName.trim();
     if (!typedName && (!project.name || project.name === "My Circuit")) {
       setStatus("Give your project a name first — type it in the Save name box, then tap Save again.");
       setTab("projects");
       setShowCode(true);
-      requestAnimationFrame(() => document.querySelector<HTMLInputElement>("#save-name")?.focus({ preventScroll: true }));
+      requestAnimationFrame(() => {
+        const el = document.querySelector<HTMLInputElement>("#save-name");
+        el?.scrollIntoView({ block: "center" });
+        el?.focus({ preventScroll: true });
+      });
       return;
     }
     const name = (typedName || project.name).slice(0, 80);
+    if (["__proto__", "constructor", "prototype"].includes(name)) {
+      setStatus(`"${name}" is a reserved name that cannot be saved safely — please choose a different project name.`);
+      return;
+    }
+    if (project.components.length > 200 || project.wires.length > 500 || project.code.length > 60000) {
+      setStatus(`This bench is too big to save safely (${project.components.length} parts, ${project.wires.length} wires — limits 200 parts / 500 wires). Export JSON to keep it, or remove some parts first.`);
+      return;
+    }
+    // Exactly-once: a rapid double-tap / Enter+Space cannot double-save.
+    if (saveBusyRef.current) return;
+    saveBusyRef.current = true;
+    setSaveBusy(true);
     const entry = { ...project, name };
     if (project.name !== name) setProject((prev) => ({ ...prev, name }));
     try {
       const tomb = JSON.parse(safeGet("kriyaavid-deleted") ?? "[]") as string[];
       if (tomb.includes(name)) safeSet("kriyaavid-deleted", JSON.stringify(tomb.filter((t) => t !== name)));
     } catch { /* ignore */ }
-    const next = { ...savedRef.current, [name]: entry };
+    // Write-time two-tab merge: re-read storage so a project saved
+    // in another tab since this tab loaded is never erased.
+    const onDisk = parseSavedRaw(safeGet(LS_KEY)) ?? {};
+    const next = { ...mergeSavedMaps(savedRef.current, onDisk, tombstoneNames().filter((t) => t !== name)), [name]: entry };
     setSaved(next);
     const persistedLocal = safeSet(LS_KEY, JSON.stringify(next));
     if (!persistedLocal) setStorageBlocked(true);
@@ -4025,13 +4117,30 @@ export function App() {
   };
 
   const exportJson = (filename?: string) => {
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
+    const safeName = (filename?.trim() || project.name || "circuit")
+      .replace(/[\\/:*?"<>|]/g, "-").trim() || "circuit";
+    const fileName = `${safeName}-${stamp}.json`;
     const blob = new Blob([JSON.stringify(project, null, 2)], { type: "application/json" });
+    const file = new File([blob], fileName, { type: "application/json" });
+    const nav = navigator as Navigator & {
+      canShare?: (d: { files: File[] }) => boolean;
+      share?: (d: { files: File[]; title: string }) => Promise<void>;
+    };
+    if (nav.canShare?.({ files: [file] }) && nav.share) {
+      void nav.share({ files: [file], title: fileName })
+        .then(() => setStatus("Project JSON shared."))
+        .catch(() => setStatus("Share cancelled — tap Export again to download instead."));
+      return;
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${(filename?.trim() || project.name).replace(/[^\w-]+/g, "-").toLowerCase() || "circuit"}.json`;
+    a.download = fileName;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
     setStatus("Project JSON exported.");
   };
 
@@ -4045,16 +4154,27 @@ export function App() {
     try {
       const text = await file.text();
       const parsed: unknown = JSON.parse(text);
-      const clean = validateImported(parsed);
+      const report = validateImportedWithReport(parsed);
+      const clean = report.project;
       if (!clean) {
-        setStatus("Import rejected: that file is not a valid KRIYAAVID circuit project (schema check failed). Nothing was loaded.");
+        setStatus(`Import rejected: ${report.error ?? "that file is not a valid KRIYAAVID circuit project"}. Nothing was loaded.`);
         return;
       }
+      // Import never destroys unsaved work (lane18 B2/B5).
+      snapshotBeforeLoad();
       stop();
       commit(clean);
       maybeFit(clean);
       setSelectedId(null); setSelectedWireId(null);
-      setStatus(`Imported "${clean.name}" (${clean.components.length} components, ${clean.wires.length} wires). Press ▶ Run when ready.`);
+      const notes = [
+        ...report.droppedWires.map((d) => `dropped wire: ${d}`),
+        ...report.fixed,
+      ];
+      setStatus(
+        `Imported "${clean.name}" (${clean.components.length} components, ${clean.wires.length} wires).`
+        + (notes.length
+          ? ` Import report — ${notes.length} thing${notes.length === 1 ? "" : "s"} could not be read as sent: ${notes.slice(0, 4).join("; ")}${notes.length > 4 ? `; and ${notes.length - 4} more` : ""}. Check Checks before Run.`
+          : " Press ▶ Run when ready."));
     } catch {
       setStatus("Import rejected: file could not be read as JSON. Nothing was loaded.");
     }
@@ -5477,25 +5597,39 @@ export function App() {
     // Searching spans EVERY collection (retest fix: "CO2" found
     // nothing while standing in the wrong collection tab); the
     // collection tabs only scope the no-search browse list.
+    // Search spans every VISIBLE collection only (lane19 P1:
+    // teacher-hidden and Pi age-gated collections leaked via search).
+    const visibleLists: Project30[] = [
+      ...(collectionVisible("nocode") ? NOCODE250 : []),
+      ...(collectionVisible("new") ? PROJECTS100 : []),
+      ...(collectionVisible("more") ? PROJECTS_MORE100 : []),
+      ...(collectionVisible("classic") ? PROJECTS30 : []),
+      ...(collectionVisible("pi") ? PI_PROJECTS : []),
+      ...(collectionVisible("examples") ? EXAMPLE_CARDS : []),
+    ];
     const viewList: Project30[] = q
-      ? [...NOCODE250, ...PROJECTS100, ...PROJECTS_MORE100, ...PROJECTS30, ...PI_PROJECTS, ...EXAMPLE_CARDS]
+      ? visibleLists
       : projectView === "nocode" ? NOCODE250 :
       projectView === "more" ? PROJECTS_MORE100 :
       projectView === "new" ? PROJECTS100 :
       projectView === "classic" ? PROJECTS30 :
       projectView === "pi" ? PI_PROJECTS : EXAMPLE_CARDS;
-    const list = viewList.filter((pr) => {
+    const matchesQuery = (pr: Project30) => {
       // Search tags: "non microcontroller" / "without microcontroller"
       // / "nocode" must find the 250 (their cards say "No
       // microcontroller", which token search alone missed).
       const tags = NOCODE250.includes(pr as never)
         ? "non microcontroller no microcontroller without microcontroller nocode no code battery solar"
-        : "";
-      return bandMatches(pr.band, projectBand) &&
-        searchMatches(`${pr.title} ${pr.band} ${pr.goal} ${pr.parts.join(" ")} ${pr.challenge} ${pr.expected ?? ""} ${tags}`, q);
-    });
+        : "microcontroller coded arduino esp32";
+      return searchMatches(`${pr.title} ${pr.band} ${pr.goal} ${pr.parts.join(" ")} ${pr.challenge} ${pr.expected ?? ""} ${tags}`, q);
+    };
+    const list = viewList.filter((pr) =>
+      bandMatches(pr.band, projectBand) && matchesQuery(pr))
+      .sort((a, b) => searchRank(a.title, q) - searchRank(b.title, q));
+    // Teacher chip counts are query ∩ band (lane19 B7): searching
+    // "servo" must not jump the All chip to the whole catalogue.
     const bandCount = (band: string) => viewList.filter((pr) =>
-      bandMatches(pr.band, band)).length;
+      bandMatches(pr.band, band) && matchesQuery(pr)).length;
     const bandChips = projectView === "more"
       ? ["All", "Std 3–5", "Std 6–8", "Std 9–10", "Std 11–12", "Std 6–12"] as const
       : PROJECT_BANDS;
@@ -5703,7 +5837,9 @@ export function App() {
           </div>
           <p className="mt-2 text-sm font-semibold" role="status">
             {teacherMode
-              ? `${list.length} of ${viewList.length} ${projectView === "nocode" ? "Non-Microcontroller projects (No-Code)" : projectView === "more" ? "more projects (20+20+20+20+20 Pi-mixed)" : projectView === "new" ? "new projects" : projectView === "classic" ? "classic projects" : projectView === "pi" ? "Raspberry Pi projects" : "examples"}`
+              ? q
+                ? `${list.length} found in all visible collections (${viewList.length} searched) for "${q}"`
+                : `${list.length} of ${viewList.length} ${projectView === "nocode" ? "Non-Microcontroller projects (No-Code)" : projectView === "more" ? "more projects (20+20+20+20+20 Pi-mixed)" : projectView === "new" ? "new projects" : projectView === "classic" ? "classic projects" : projectView === "pi" ? "Raspberry Pi projects" : "examples"}`
               : list.length === 0 ? "No projects match. Clear the search and band to see them all."
               : `${list.length} project${list.length === 1 ? "" : "s"}${q ? " found in all collections" : ""} — tap one to load it, run it, or build it with the mentor.`}
           </p>
@@ -5828,7 +5964,16 @@ export function App() {
   }) => {
     const { tileKey, type, preset } = args;
     const variantDef = variantOf(type);
-    const tileVariant = tileVariants[tileKey] ?? preset?.variant ?? defaultVariantOf(type);
+    const searchVariant = (() => {
+      const q = paletteSearch.trim().toLowerCase();
+      if (!q || !variantDef) return undefined;
+      return variantDef.options.find((o) => {
+        const ol = o.toLowerCase().replace(/ω/g, " ohm").replace(/µ/g, "u");
+        return q.split(/\s+/).some((tok) => tok.length >= 2 && ol.split(/\s+/).includes(tok))
+          || ol.replace(/\s+/g, "") === q.replace(/\s+/g, "");
+      });
+    })();
+    const tileVariant = searchVariant ?? tileVariants[tileKey] ?? preset?.variant ?? defaultVariantOf(type);
     const label = preset ? commonPresetLabel(preset, tileVariant) : tileDisplayName(type, tileVariant);
     const fullName = canonicalTileName(type, tileVariant);
     return (
@@ -7497,7 +7642,7 @@ export function App() {
                       <label className="flex items-center gap-1 text-sm font-bold">
                         {variantOf(selected.type)?.label}
                         <select aria-label={`${compLabel(selected)} variant`}
-                          value={selected.props.variant ?? defaultVariantOf(selected.type)}
+                          value={exactPaletteVariant(selected) ?? selected.props.variant ?? defaultVariantOf(selected.type)}
                           className="min-h-11 rounded-full border border-neutral-300 bg-white px-3 text-base text-black"
                           onChange={(e) => updateComp(selected.id, { props: applyVariantProps(selected.type, e.target.value) })}>
                           {selected.props.variant && !variantOf(selected.type)?.options.includes(selected.props.variant) && (
@@ -8252,10 +8397,29 @@ export function App() {
                       onClick={() => {
                         setProject((prev) => {
                           let code = prev.code;
+                          // Pi Python: Arduino snippets must never be
+                          // inserted into Python (lane16).
+                          const piBoard = prev.components.some((c) => PI_TYPES.has(c.type));
+                          if (piBoard) {
+                            const py: Record<string, string> = {
+                              "💡 LED ON (pin 9)": "led.on()",
+                              "🌑 LED OFF (pin 9)": "led.off()",
+                              "⏱ Wait 500 ms": "time.sleep(0.5)",
+                              "📟 Send to Serial": 'print("Hello from blocks")',
+                            };
+                            const line = py[label];
+                            if (!line) return prev;
+                            return { ...prev, code: `${code.replace(/\s*$/, "")}\n${line}\n` };
+                          }
                           // Servo block needs the Servo object + attach.
                           if (label.startsWith("↻") && !/\bServo\s+arm\b/.test(code)) {
                             code = `#include <Servo.h>\nServo arm;\n${code}`;
                             code = code.replace(/(void\s+setup\s*\(\s*\)\s*\{)/, "$1\n  arm.attach(9);");
+                          }
+                          // OLED block needs the display object + begin.
+                          if (label.startsWith("🖥") && !/\bdisplay\b/.test(code)) {
+                            code = `#include <Wire.h>\n#include <Adafruit_SSD1306.h>\nAdafruit_SSD1306 display(128, 64, &Wire, -1);\n${code}`;
+                            code = code.replace(/(void\s+setup\s*\(\s*\)\s*\{)/, "$1\n  display.begin(SSD1306_SWITCHCAPVCC, 0x3C);");
                           }
                           // Insert at the end of loop()'s body (brace-matched),
                           // never into a helper function that follows loop().
@@ -8271,7 +8435,11 @@ export function App() {
                               }
                             }
                             if (idx > 0) {
-                              code = `${code.slice(0, idx)}${snippet}\n${code.slice(idx)}`;
+                              let snip: string = snippet;
+                              if (/\bint reading\b/.test(code) && snip.includes("int reading")) {
+                                snip = snip.replace(/\breading\b/g, "reading2");
+                              }
+                              code = `${code.slice(0, idx)}${snip}\n${code.slice(idx)}`;
                               return { ...prev, code };
                             }
                           }
@@ -9480,6 +9648,33 @@ export function App() {
                     )}
                   </div>
                 )}
+                <h3 className="mt-5 text-base font-extrabold text-[var(--navy)]">
+                  🎯 Deliberate-Mistake Lab — Mentor guidance under faults
+                </h3>
+                <p className="mt-1 text-sm text-[var(--dim)]">
+                  Makes the exact mistakes students make (zero wires, broken code, wrong
+                  variant, reversed LED, pressed short, output fights) and proves Mentor
+                  and Checks guide correctly — never false-correct. Simulation proof only.
+                </p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button type="button" className={btnPrimary}
+                    aria-label="Run Deliberate-Mistake Lab"
+                    onClick={() => {
+                      const r = runFaultLab();
+                      setFaultReport(r);
+                      setStatus(r.failures.length === 0
+                        ? `🎯 Deliberate-Mistake Lab: ${r.passed}/${r.total} fault classes guided correctly.`
+                        : `🎯 Deliberate-Mistake Lab: ${r.passed}/${r.total} passed, ${r.failures.length} FAILED — named below.`);
+                    }}>
+                    🎯 Run Deliberate-Mistake Lab
+                  </button>
+                  {faultReport && (
+                    <span role="status" className="text-sm font-bold">
+                      {faultReport.passed}/{faultReport.total} passed
+                      {faultReport.failures.length > 0 && `: ${faultReport.failures.join(" · ")}`}
+                    </span>
+                  )}
+                </div>
                 <h3 className="mt-5 text-base font-extrabold text-[var(--navy)]">
                   🐛 2000-Bug Lab — B2K-0001…B2K-2000, to-and-fro
                 </h3>

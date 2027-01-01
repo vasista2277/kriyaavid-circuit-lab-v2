@@ -166,7 +166,7 @@ function EvidenceExport() {
   return (
     <div>
       <p className="text-[13px] font-semibold text-[var(--dim)]" role="status">
-        {buildId ? "Evidence files · 207 types · 384 forms · 318 coded projects proved (components/wires/link/run/electrical); 250 no-code proved by QA lab" : "Loading evidence…"}
+        {buildId ? `Build ID: ${buildId} · Evidence files · 207 types · 384 forms · 568 projects hashed (318 coded + 250 No-Code)` : "Loading evidence…"}
       </p>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {btns.map(([label, fn]) => (
