@@ -289,6 +289,90 @@ export function runFaultLab(): FaultLabReport {
       const big = labelFontPx(2, false, 160);
       return big.pin > tiny.pin * 3 ? null : "letters do not grow with zoom";
     }],
+    ["Cross-connections 568: identity swap / bypass / rail detour flagged", () => {
+      // 2027-01-01 568 repeat: labelled same-type swap passed
+      // 71/131, resistor bypass 61/489, rail detour 27/524,
+      // input-input join and A0-to-5V hid behind symmetric-leg
+      // net merging. Every project retested here.
+      let identity = 0, identityBad: string[] = [];
+      let bypass = 0, bypassBad: string[] = [];
+      let detour = 0, detourBad: string[] = [];
+      const clone = (p: Project): Project => JSON.parse(JSON.stringify(p)) as Project;
+      const clean = (plan: ReturnType<typeof buildMentorPlan>, live: Project) => {
+        const d = diffBench(plan, live);
+        return d.wiresCorrect === d.wiresTotal && d.extraWires.length === 0
+          && d.problems.length === 0 && d.swappedParts.length === 0;
+      };
+      for (const item of MENTOR_ITEMS) {
+        const plan = buildMentorPlan(item);
+        const sol = item.build();
+        const byType = new Map<string, typeof sol.components>();
+        for (const c of sol.components) {
+          const l = byType.get(c.type) ?? []; l.push(c); byType.set(c.type, l);
+        }
+        outer: for (const comps of byType.values()) {
+          for (let i = 0; i < comps.length; i++) for (let j = i + 1; j < comps.length; j++) {
+            const A = comps[i] as typeof sol.components[number];
+            const B = comps[j] as typeof sol.components[number];
+            const la = String(A.props.label ?? ""), lb = String(B.props.label ?? "");
+            if (!la || !lb || la === lb) continue;
+            if (JSON.stringify(A.props.variant ?? "") !== JSON.stringify(B.props.variant ?? "")) continue;
+            const live = clone(sol);
+            for (const w of live.wires) for (const e of [w.from, w.to]) {
+              if (e.comp === A.id) e.comp = B.id;
+              else if (e.comp === B.id) e.comp = A.id;
+            }
+            identity++;
+            // Parallel OR switches are electrically identical —
+            // the only honest pass. Everything else must flag.
+            if (clean(plan, live) && !/Switch 1|Switch 2/.test(la + lb)) identityBad.push(item.id);
+            break outer;
+          }
+        }
+        const res = sol.components.find((c) => c.type === "resistor");
+        if (res) {
+          const live = clone(sol);
+          live.wires.push({ id: "xbyp", from: { comp: res.id, pin: "A" }, to: { comp: res.id, pin: "B" }, color: "#ffd60a" });
+          bypass++;
+          if (clean(plan, live)) bypassBad.push(item.id);
+        }
+        const bb = sol.components.find((c) => c.type === "breadboard");
+        const sig = sol.wires.find((w) => !/GND|5V|3V3|VCC|^\+|^-/.test(w.from.pin)
+          && !/GND|5V|3V3|VCC|^\+|^-/.test(w.to.pin));
+        if (bb && sig) {
+          const live = clone(sol);
+          const w = live.wires.find((x) => x.id === sig.id) as typeof live.wires[number];
+          const origTo = { ...w.to };
+          w.to = { comp: bb.id, pin: "+13" };
+          live.wires.push({ id: "xdet", from: { comp: bb.id, pin: "+14" }, to: origTo, color: "#ffd60a" });
+          detour++;
+          if (clean(plan, live)) detourBad.push(item.id);
+        }
+      }
+      const bad = [
+        identityBad.length ? `identity ${identityBad.length}/${identity} fake-correct: ${identityBad.slice(0, 3).join(",")}` : "",
+        bypassBad.length ? `bypass ${bypassBad.length}/${bypass} silent: ${bypassBad.slice(0, 3).join(",")}` : "",
+        detourBad.length ? `rail-detour ${detourBad.length}/${detour} silent: ${detourBad.slice(0, 3).join(",")}` : "",
+      ].filter(Boolean);
+      return bad.length ? bad.join("; ") : null;
+    }],
+    ["Swapped Vote buttons named with swap fix", () => {
+      const item = MENTOR_ITEMS.find((i) => i.id === "lesson-29");
+      if (!item) return "lesson-29 missing";
+      const sol = item.build();
+      const a = sol.components.find((c) => c.props.label === "Vote A Button");
+      const b = sol.components.find((c) => c.props.label === "Vote B Button");
+      if (!a || !b) return "vote buttons missing";
+      const live: Project = JSON.parse(JSON.stringify(sol)) as Project;
+      for (const w of live.wires) for (const e of [w.from, w.to]) {
+        if (e.comp === a.id) e.comp = b.id;
+        else if (e.comp === b.id) e.comp = a.id;
+      }
+      const d = diffBench(buildMentorPlan(item), live);
+      if (d.wiresCorrect === d.wiresTotal) return "swap still all-correct";
+      return d.swappedParts.some((s) => /Vote A/.test(s) && /Vote B/.test(s))
+        ? null : `swappedParts: ${d.swappedParts.join("; ") || "empty"}`;
+    }],
     ["Std bands all inside Std 3-12, none Std 3-10", () => {
       for (const item of MENTOR_ITEMS) {
         if (/3\s*[–-]\s*10/.test(item.band)) return `${item.id} band ${item.band}`;

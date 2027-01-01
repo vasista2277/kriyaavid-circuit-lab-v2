@@ -3047,10 +3047,21 @@ export function uartLinkReading(
       (w.to.comp === c.id && w.to.pin === tx && w.from.comp === arduino.id && w.from.pin === rxName));
     if (!txWired) continue;
     if (txName) {
-      const rxWired = project.wires.some((w) =>
+      const direct = project.wires.some((w) =>
         (w.from.comp === c.id && w.from.pin === rx && w.to.comp === arduino.id && w.to.pin === txName) ||
         (w.to.comp === c.id && w.to.pin === rx && w.from.comp === arduino.id && w.from.pin === txName));
-      if (!rxWired) continue;
+      // Correct 3.3V-logic wiring reaches module RX through a
+      // divider resistor (board TX -> 1k -> RXD, 2k -> GND), never
+      // direct — accept that path or the packet never arrives on
+      // exactly the builds Mentor teaches (Lesson 46 rover).
+      const viaDivider = !direct && project.components.some((r) => {
+        if (r.type !== "resistor") return false;
+        const touches = (comp: string, pin: string) => project.wires.some((w) =>
+          (w.from.comp === r.id && w.to.comp === comp && w.to.pin === pin) ||
+          (w.to.comp === r.id && w.from.comp === comp && w.from.pin === pin));
+        return touches(c.id, rx) && touches(arduino.id, txName);
+      });
+      if (!direct && !viaDivider) continue;
     }
     if (!componentPower(project, c).ok) return null;
     return clampAdc(c.props.value, 512);

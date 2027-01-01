@@ -533,6 +533,10 @@ export interface BenchDiff {
    *  the required variant (lane14 B1: Mentor must say "change the
    *  variant", never "place first / remove correct wires"). */
   wrongVariants: string[];
+  /** Labelled same-type parts wired in each other's place (2027-01-01
+   *  568 repeat, Band B: Vote A↔Vote B, East↔West LDR passed
+   *  all-correct 71/131). Named with the exact swap fix. */
+  swappedParts: string[];
   wires: WireVerdict[];
   wiresCorrect: number;
   wiresTotal: number;
@@ -653,10 +657,28 @@ export function diffBench(plan: MentorPlan, live: Project): BenchDiff {
   // solution part is assigned ONE distinct placed instance (exact
   // variant only), chosen to maximise correct wires, and every wire
   // verdict judges its own assigned instances.
+  // Identity law (2027-01-01 568 repeat): a placed part carrying
+  // another solution part's exact label (Vote B Button, West LDR)
+  // can never stand in for this one — swapping two labelled
+  // same-type parts must read wrong, never all-correct. Fresh
+  // palette parts carry no project label and stay assignable.
+  const solLabelsByType = new Map<CompType, Set<string>>();
+  for (const sc of sol.components) {
+    const l = String(sc.props.label ?? "").trim();
+    if (!l) continue;
+    const s = solLabelsByType.get(sc.type) ?? new Set<string>();
+    s.add(l);
+    solLabelsByType.set(sc.type, s);
+  }
   const candidates = new Map<string, Comp[]>();
   for (const sc of sol.components) {
+    const ownLabel = String(sc.props.label ?? "").trim();
     candidates.set(sc.id, (liveByType.get(sc.type) ?? [])
-      .filter((lc) => partMatchesExact(lc, sc)));
+      .filter((lc) => partMatchesExact(lc, sc))
+      .filter((lc) => {
+        const ll = String(lc.props.label ?? "").trim();
+        return !ll || ll === ownLabel || !solLabelsByType.get(sc.type)?.has(ll);
+      }));
   }
   const wiresBySolComp = new Map<string, number[]>();
   wireSteps.forEach((s, i) => {
@@ -813,11 +835,65 @@ export function diffBench(plan: MentorPlan, live: Project): BenchDiff {
     return `Wrong variant: you placed ${exactPartName(lc)}, this project needs ${exactPartName(sc)} — tap that part and change its variant to ${exactPartName(sc)} (your wires stay), or remove it and place ${exactPartName(sc)}`;
   });
 
+  // Swapped labelled parts, named with the fix: the part labelled
+  // "Vote A Button" is wired exactly where "Vote B Button" belongs.
+  const expectedEnds = (solId: string): Set<string> => {
+    const sc = solById.get(solId) as Comp;
+    const out = new Set<string>();
+    for (const w of sol.wires) {
+      for (const [end, other] of [[w.from, w.to], [w.to, w.from]] as const) {
+        if (end.comp !== solId) continue;
+        const oc = solById.get(other.comp);
+        if (oc) out.add(`${pinClass(sc.type, end.pin)}->${other.comp}:${pinClass(oc.type, other.pin)}`);
+      }
+    }
+    return out;
+  };
+  const swappedParts: string[] = [];
+  const swappedSeen = new Set<string>();
+  for (const sc of sol.components) {
+    const label = String(sc.props.label ?? "").trim();
+    const liveId = assign.get(sc.id);
+    if (!label || !liveId) continue;
+    const lc = liveById.get(liveId);
+    if (!lc || String(lc.props.label ?? "").trim() !== label) continue;
+    const actual = new Set<string>();
+    for (const w of live.wires) {
+      for (const [end, other] of [[w.from, w.to], [w.to, w.from]] as const) {
+        if (end.comp !== liveId) continue;
+        const otherSol = solOfLive.get(other.comp);
+        const oc = otherSol ? solById.get(otherSol) : undefined;
+        if (otherSol && oc) actual.add(`${pinClass(sc.type, end.pin)}->${otherSol}:${pinClass(oc.type, other.pin)}`);
+      }
+    }
+    if (actual.size === 0) continue;
+    const own = expectedEnds(sc.id);
+    if ([...actual].every((a) => own.has(a))) continue;
+    for (const other of sol.components) {
+      if (other.id === sc.id || other.type !== sc.type) continue;
+      const otherLabel = String(other.props.label ?? "").trim();
+      if (!otherLabel || otherLabel === label) continue;
+      const theirs = expectedEnds(other.id);
+      if (![...actual].every((a) => theirs.has(a))) continue;
+      const key = [sc.id, other.id].sort().join("|");
+      if (swappedSeen.has(key)) break;
+      swappedSeen.add(key);
+      swappedParts.push(
+        `Parts swapped: ${label} is wired where ${otherLabel} belongs, and ${otherLabel} where ${label} belongs — swap their signal wires so each part connects to its own pins (Mentor names them step by step below).`);
+      break;
+    }
+  }
+
   const wires: WireVerdict[] = wireSteps.map((step) => {
     const w = step.wire as NonNullable<MentorStep["wire"]>;
     const solFrom = solById.get(w.fromComp), solTo = solById.get(w.toComp);
     if (!solFrom || !solTo) return { stepId: step.id, status: "missing", detail: "Solution wire unavailable." };
-    const label = `${exactPartName(solFrom)} ${w.fromPin} → ${exactPartName(solTo)} ${w.toPin}`;
+    const named = (c: Comp) => {
+      const l = String(c.props.label ?? "").trim();
+      const exact = exactPartName(c);
+      return l && !exact.includes(l) ? `${l} (${exact})` : exact;
+    };
+    const label = `${named(solFrom)} ${w.fromPin} → ${named(solTo)} ${w.toPin}`;
     const fromLive = liveById.get(assign.get(w.fromComp) ?? "");
     const toLive = liveById.get(assign.get(w.toComp) ?? "");
     if (!fromLive || !toLive) {
@@ -883,6 +959,14 @@ export function diffBench(plan: MentorPlan, live: Project): BenchDiff {
   };
   const termKey = (solId: string, pin: string) => {
     const sc = solById.get(solId);
+    // Symmetric legs (resistor/button/FSR A-B) are interchangeable
+    // for a wire step, but they are NOT the same net: keying both
+    // legs "AB" merged the nets on either side, so a bypass wire
+    // across a resistor, D2 joined to D3 through two buttons, and
+    // A0 tied to 5V through an FSR all read "no extra wire"
+    // (2027-01-01 568 repeat). Raw leg keys keep nets apart;
+    // endpointNets below still accepts a leg swap.
+    if (sc && pinClass(sc.type, pin) === "AB") return `${solId}:${pin}`;
     return `${solId}:${sc ? pinClass(sc.type, pin) : pin}`;
   };
   for (const w of sol.wires) {
@@ -894,15 +978,35 @@ export function diffBench(plan: MentorPlan, live: Project): BenchDiff {
   }
   const aliasOfLive = new Map<string, string>();
   for (const [solId, lc] of wrongVariantBySol) aliasOfLive.set(lc.id, solId);
-  const endpointNet = (end: { comp: string; pin: string }): string | null => {
+  /** Goal nets this endpoint could belong to. A symmetric leg
+   *  (A/B) may serve either side of its part, so both leg nets
+   *  count — a leg swap is accounted, a bypass is not. */
+  const endpointNets = (end: { comp: string; pin: string }): string[] => {
     const solId = solOfLive.get(end.comp) ?? aliasOfLive.get(end.comp);
-    if (!solId) return null;
-    const key = termKey(solId, end.pin);
-    return parent.has(key) ? findRoot(key) : null;
+    if (!solId) return [];
+    const sc = solById.get(solId);
+    const pins = sc && pinClass(sc.type, end.pin) === "AB" ? ["A", "B"] : [end.pin];
+    const nets: string[] = [];
+    for (const pin of pins) {
+      const key = termKey(solId, pin);
+      if (parent.has(key)) {
+        const root = findRoot(key);
+        if (!nets.includes(root)) nets.push(root);
+      }
+    }
+    return nets;
   };
+  const endpointNet = (end: { comp: string; pin: string }): string | null =>
+    endpointNets(end)[0] ?? null;
   const junctionKey = (end: { comp: string; pin: string }): string | null => {
     const lc = liveById.get(end.comp);
-    return lc?.type === "breadboard" ? `${end.comp}:${pinClass(lc.type, end.pin)}` : null;
+    if (lc?.type !== "breadboard") return null;
+    // Only a row bank may serve as a plain junction. Detouring a
+    // signal through a power rail ticked the wire step done while
+    // tying the signal to the supply (2027-01-01 repeat, Jason 1)
+    // — a rail detour is an extra wire to remove, named as such.
+    if (railSign(end.pin)) return null;
+    return `${end.comp}:${pinClass(lc.type, end.pin)}`;
   };
   // Breadboard row/rail used purely as a junction (two goal wires
   // meeting in one row bank) is electrically equivalent — accounted.
@@ -921,11 +1025,17 @@ export function diffBench(plan: MentorPlan, live: Project): BenchDiff {
   });
   const extraWires: string[] = [];
   live.wires.forEach((lw, i) => {
-    const aNet = endpointNet(lw.from);
-    const bNet = endpointNet(lw.to);
+    const aNets = endpointNets(lw.from);
+    const bNets = endpointNets(lw.to);
+    const aNet = aNets[0] ?? null;
+    const bNet = bNets[0] ?? null;
     let extra: boolean;
-    if (aNet && bNet) {
-      extra = aNet !== bNet;
+    if (lw.from.comp === lw.to.comp
+      && !sol.wires.some((w) => w.from.comp === w.to.comp
+        && solOfLive.get(lw.from.comp) === w.from.comp)) {
+      extra = true; // bypass wire across one part's own legs
+    } else if (aNet && bNet) {
+      extra = !aNets.some((n) => bNets.includes(n));
     } else if ((aNet && !bNet) || (!aNet && bNet)) {
       const net = (aNet ?? bNet) as string;
       const jk = junctionKey(aNet ? lw.to : lw.from);
@@ -939,12 +1049,13 @@ export function diffBench(plan: MentorPlan, live: Project): BenchDiff {
           const netsThrough = touching
             .flatMap((wi) => {
               const w2 = live.wires[wi];
-              return w2 ? [endpointNet(w2.from), endpointNet(w2.to)] : [];
-            })
-            .filter((n): n is string => n !== null);
+              return w2 ? [...endpointNets(w2.from), ...endpointNets(w2.to)] : [];
+            });
           // First wire through the junction establishes its net; a
           // later wire bringing a different net is the extra one.
-          extra = netsThrough.length > 0 && net !== netsThrough[0];
+          const ownNets = aNet ? aNets : bNets;
+          extra = netsThrough.length > 0 && !ownNets.includes(netsThrough[0] as string)
+            && net !== netsThrough[0];
         }
       }
     } else {
@@ -970,7 +1081,7 @@ export function diffBench(plan: MentorPlan, live: Project): BenchDiff {
   const codeMatches = norm(live.code) === norm(sol.code);
 
   return {
-    placed, missingParts, extraParts, wrongVariants, wires,
+    placed, missingParts, extraParts, wrongVariants, swappedParts, wires,
     wiresCorrect: wires.filter((w) => w.status === "correct").length,
     wiresTotal: wires.length,
     extraWires,
@@ -1035,6 +1146,7 @@ export function stepVerdict(
         : {
             status: diff.problems.length || diff.extraWires.length || diff.codeError || diff.wrongVariants.length ? "fix" : "todo",
             message: [
+              diff.swappedParts.length ? diff.swappedParts.join(" ") : "",
               diff.wrongVariants.length ? diff.wrongVariants.join(" ") : "",
               diff.missingParts.length && !diff.wrongVariants.length ? `Missing parts: ${diff.missingParts.join(", ")}` : "",
               diff.wiresCorrect < diff.wiresTotal ? `Wires ${diff.wiresCorrect}/${diff.wiresTotal} correct` : "",

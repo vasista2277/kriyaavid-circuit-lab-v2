@@ -633,7 +633,10 @@ export function formatResistance(ohms: number): string {
 
 export function parseResistanceOhms(value: string | undefined): number | null {
   if (!value) return null;
-  const v = value.trim().toLowerCase();
+  // toLowerCase turns Ω into ω — accept both, or every palette
+  // resistor except 220Ω (the fallback) fails to tick exact
+  // (2027-01-01 repeat: 182 exact-variant failures).
+  const v = value.trim().toLowerCase().replace(/ω/g, "Ω");
   if (v.startsWith("-") || /\de[+-]?\d/.test(v)) return null; // -220 / 1e3 are not resistances
   // EIA shorthand: 4k7 = 4.7kΩ, 2m2 = 2.2MΩ, 0r47 = 0.47Ω.
   const eia = /^(\d+)([kmr])(\d+)\s*(?:Ω|ohm)?$/.exec(v);

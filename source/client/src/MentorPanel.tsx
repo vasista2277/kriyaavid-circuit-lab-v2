@@ -1157,6 +1157,9 @@ export function MentorPanel(props: MentorPanelProps) {
               {diff.missingParts.length > 0 && (
                 <p className="mt-1 text-sm"><strong>Missing parts:</strong> {diff.missingParts.join(", ")}</p>
               )}
+              {diff.swappedParts.length > 0 && (
+                <p className="mt-1 text-sm font-bold text-[var(--burgundy)]">{diff.swappedParts.join(" ")}</p>
+              )}
               {diff.extraWires.length > 0 && (
                 <p className="mt-1 text-sm font-bold text-[var(--burgundy)]"><strong>Extra wires to remove:</strong> {diff.extraWires.join("; ")}</p>
               )}
